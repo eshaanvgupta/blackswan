@@ -1,0 +1,38 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Next.js & Build Outputs
+.next/
+out/
+build/
+dist/
+
+# Environment & Secrets
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+*.pem
+*.key
+
+# Test & Verification Artifacts
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+
+# Rust / Cargo target artifacts (source & built .wasm asset stay tracked)
+wasm/target/
+
+# OS & Editor Noise
+.DS_Store
+Thumbs.db
+*.log
+npm-debug.log*
+pnpm-debug.log*
+.vercel/

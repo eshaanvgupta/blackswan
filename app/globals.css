@@ -1,0 +1,147 @@
+@import "tailwindcss";
+
+:root {
+  --bg-canvas: #07090d;
+  --bg-surface: #10141b;
+  --bg-surface-2: #171d27;
+  --text-primary: #f1f4f8;
+  --text-secondary: #8792a5;
+  --accent-gold: #d4ae63;
+  --accent-cyan: #38c7d9;
+  --accent-green: #40cb95;
+  --accent-red: #ff5263;
+  --border-subtle: #28313e;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+.font-display {
+  font-family: var(--font-space-grotesk), var(--font-inter), sans-serif;
+}
+
+.font-mono-num {
+  font-family: var(--font-ibm-plex-mono), ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.bs-panel {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+}
+
+.bs-panel-2 {
+  background-color: var(--bg-surface-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+}
+
+.bs-input {
+  background-color: #0b0e14;
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  border-radius: 4px;
+  padding: 0.45rem 0.65rem;
+  font-size: 0.8125rem;
+  outline: none;
+  transition: border-color 140ms ease;
+}
+
+.bs-input:focus {
+  border-color: var(--accent-cyan);
+}
+
+.bs-btn-gold {
+  background-color: var(--accent-gold);
+  color: #07090d;
+  font-weight: 600;
+  border-radius: 4px;
+  padding: 0.45rem 0.9rem;
+  font-size: 0.8125rem;
+  transition: filter 140ms ease, opacity 140ms ease;
+  cursor: pointer;
+}
+
+.bs-btn-gold:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.bs-btn-gold:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.bs-btn-ghost {
+  background-color: var(--bg-surface-2);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  padding: 0.45rem 0.85rem;
+  font-size: 0.8125rem;
+  transition: border-color 140ms ease, background-color 140ms ease;
+  cursor: pointer;
+}
+
+.bs-btn-ghost:hover:not(:disabled) {
+  border-color: var(--accent-cyan);
+  background-color: #1c2431;
+}
+
+.bs-btn-ghost:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@keyframes bsCandlePulse {
+  0%, 100% {
+    opacity: 0.72;
+    transform: translateY(0px);
+  }
+  50% {
+    opacity: 1;
+    transform: translateY(-1.5px);
+  }
+}
+
+.bs-candle-anim {
+  animation: bsCandlePulse 3.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bs-candle-anim {
+    animation: none !important;
+  }
+  * {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #07090d;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #28313e;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3a4659;
+}
