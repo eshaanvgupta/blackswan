@@ -172,7 +172,7 @@ Measured locally on Node v24.16.0 / Windows (`tests/unit/benchmarks.test.ts`) ac
 | Monte Carlo — 10,000 Paths (Student-t, 90d) | `332.96 ms` | Rust WASM |
 | Monte Carlo — 50,000 Paths (Student-t, 90d) | `1,434.02 ms` | Rust WASM |
 
-- Production build, type checking and lint: passed on 2026-12-06. Browser suite: 7/7 passed across all 15 routes, with portfolio persistence and validated import/export, simulation, report export, optimization error handling, liquidity quotes, backtesting, token security, risk-history refresh, dated treasury persistence and mobile checks.
+- Production build, type checking and lint: passed on 2026-12-06. Browser suite: 8/8 passed across all 15 routes, with portfolio persistence and validated import/export, simulation, report export, optimization error handling, liquidity quotes, backtesting, token security, risk-history refresh and rate-limit disclosure, dated treasury persistence and mobile checks.
 - Automated calculations and integration suite: 63/63 passed, including independent feasibility checks for all eight optimization methods, all four Monte Carlo methodologies, all ten crisis scenarios, eight backtesting strategies, import validation, shared-pool capacity and observed pool-network coverage. Authenticated live CoinGecko Analyst, Solana RPC and read-only Jupiter tests: 5/5 passed, including mint pricing, pool candles, token information, holder entitlements and a Raydium direct route quote.
 - Secret scan (`pnpm security:check`): `51` static bundle files scanned, `0` violations.
 - Dependency audit (`pnpm audit --prod`): `0` known vulnerabilities.

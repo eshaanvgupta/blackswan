@@ -78,6 +78,7 @@ export function usePortfolioData(
       const ids = priceIdsKey.split(",").filter(Boolean);
       if (ids.length > 101) throw new Error("Portfolios support up to 100 assets plus the benchmark.");
       const out: Record<string, PricePoint[]> = {};
+      const errors: Record<string, string> = {};
       for (const id of ids) {
         try {
           const res = await fetch(
@@ -87,12 +88,15 @@ export function usePortfolioData(
             const json = (await res.json()) as { points: PricePoint[]; attribution: DataAttribution };
             out[id] = json.points;
             setAssetHistory(id, historyDays, json.points, json.attribution);
+          } else {
+            const body = await res.json().catch(() => ({})) as { error?: string };
+            errors[id] = `${body.error || `HTTP ${res.status}`} (${res.status})`;
           }
-        } catch {
-          // Leave missing asset series empty so alignment discloses it cleanly
+        } catch (error) {
+          errors[id] = error instanceof Error ? error.message : "Network request failed";
         }
       }
-      return out;
+      return { series: out, errors };
     },
     enabled: includeHistory && priceIdsKey.length > 0,
     staleTime: 300_000,
@@ -122,7 +126,7 @@ export function usePortfolioData(
     [portfolio, livePricesById, liquidityById, marketAttributionById]
   );
 
-  const seriesByAsset = useMemo(() => historyQuery.data ?? {}, [historyQuery.data]);
+  const seriesByAsset = useMemo(() => historyQuery.data?.series ?? {}, [historyQuery.data]);
 
   const metrics = useMemo(() => {
     const pricedRows = valuation.rows.filter((r) => r.isPriced && r.weight > 0);
@@ -157,7 +161,9 @@ export function usePortfolioData(
     metrics,
     seriesByAsset,
     isLoadingPrices: marketsQuery.isLoading,
-    isLoadingHistory: historyQuery.isLoading,
+    isLoadingHistory: historyQuery.isFetching,
+    historyErrors: historyQuery.data?.errors ?? {},
+    historyError: historyQuery.error instanceof Error ? historyQuery.error.message : null,
     priceError: marketsQuery.error instanceof Error ? marketsQuery.error.message : null,
     priceWarning: marketsQuery.data?.warning ?? null,
     refetchAll: async () => {

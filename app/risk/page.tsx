@@ -9,7 +9,7 @@ import { useWorkspaceStore } from "@/lib/store/workspace-store";
 
 export default function QuantitativeRiskLabPage() {
   const [historyDays, setHistoryDays] = useState<90 | 180 | 365>(90);
-  const { portfolio, valuation, metrics, isLoadingHistory, refetchAll } = usePortfolioData(historyDays);
+  const { portfolio, valuation, metrics, isLoadingHistory, historyErrors, historyError, refetchAll } = usePortfolioData(historyDays);
   const historyAttributionByKey = useWorkspaceStore((s) => s.historyAttributionByKey);
 
   const corrHeatmapOption = useMemo(() => {
@@ -186,6 +186,10 @@ export default function QuantitativeRiskLabPage() {
           </span>;
         })}
       </div>
+      {(historyError || Object.keys(historyErrors).length > 0) && <div role="alert" className="bs-panel p-3 text-xs text-[#FF5263]">
+        Historical coverage failed for {Object.keys(historyErrors).length} asset(s): {Object.entries(historyErrors)
+          .map(([assetId, reason]) => `${assetId}: ${reason}`).join("; ") || historyError}. Affected exposure is excluded from risk estimates.
+      </div>}
 
       {metrics?.warnings.length ? (
         <div className="bs-panel p-3 text-xs text-[#D4AE63] border-[#D4AE63]/40">

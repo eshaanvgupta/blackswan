@@ -196,4 +196,15 @@ test.describe("BLACKSWAN Full Application End-to-End Suite", () => {
     await expect(page.getByText(/jupiter_metis_v1_quote/)).toBeVisible({ timeout: 20_000 });
     await expect(page.getByText(/Route: Raydium/)).toBeVisible();
   });
+
+  test("discloses history rate-limit failures instead of reporting whole-portfolio risk", async ({ page }) => {
+    await page.route("**/api/cg/history?**", async (route) => {
+      await route.fulfill({ status: 429, contentType: "application/json",
+        body: JSON.stringify({ error: "CoinGecko request budget reached" }) });
+    });
+    await page.goto("/risk");
+    await expect(page.getByRole("alert").filter({ hasText: "Historical coverage failed" })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/Affected exposure is excluded from risk estimates/)).toBeVisible();
+    await expect(page.getByText("—", { exact: true }).first()).toBeVisible();
+  });
 });
