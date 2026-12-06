@@ -16,7 +16,9 @@ export async function analyzeSolanaWallet(
   const aggregated = aggregateTokenAccountsByMint(onChain.rawAccounts);
   const mintsToPrice = Array.from(new Set([WRAPPED_SOL_MINT, ...aggregated.map((a) => a.mint)]));
 
-  const { pricesByMint } = await fetchSolanaTokenPricesByMint(mintsToPrice, signal);
+  const { pricesByMint } = network === "mainnet-beta"
+    ? await fetchSolanaTokenPricesByMint(mintsToPrice, signal)
+    : { pricesByMint: {} as Awaited<ReturnType<typeof fetchSolanaTokenPricesByMint>>["pricesByMint"] };
 
   const solPriceInfo = pricesByMint[WRAPPED_SOL_MINT];
   const solPriceUsd = solPriceInfo?.priceUsd ?? null;
@@ -46,9 +48,9 @@ export async function analyzeSolanaWallet(
         assetId: "solana",
         source: solPriceInfo?.source ?? "solana_rpc",
         retrievedAt: solPriceInfo?.retrievedAt ?? onChain.retrievedAt,
-        observationAt: onChain.retrievedAt,
+        observationAt: solPriceInfo?.observationAt ?? null,
         currency: "usd",
-        freshness: solPriceUsd !== null ? "live" : "cached",
+        freshness: solPriceInfo?.freshness ?? "cached",
       },
     };
     if (solHolding.isPriced) pricedHoldings.push(solHolding);
@@ -82,9 +84,9 @@ export async function analyzeSolanaWallet(
         assetId: known?.coingeckoId ?? token.mint,
         source: priceEntry?.source ?? "solana_rpc",
         retrievedAt: priceEntry?.retrievedAt ?? onChain.retrievedAt,
-        observationAt: onChain.retrievedAt,
+        observationAt: priceEntry?.observationAt ?? null,
         currency: "usd",
-        freshness: isPriced ? "live" : "cached",
+        freshness: priceEntry?.freshness ?? "cached",
       },
     };
 
@@ -112,6 +114,6 @@ export async function analyzeSolanaWallet(
     pricedHoldings,
     unpricedHoldings,
     totalPricedValueUsd,
-    coverageNote,
+    coverageNote: network === "devnet" ? "Devnet test balances have no mainnet USD valuation." : coverageNote,
   };
 }

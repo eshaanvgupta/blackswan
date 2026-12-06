@@ -17,6 +17,9 @@ export default function TreasuryManagementPage() {
 
   const [expectedWithdrawalUsd, setExpectedWithdrawalUsd] = useState(25_000);
   const [newLabel, setNewLabel] = useState("");
+  const [dueDate, setDueDate] = useState("");
+  const [recurrence, setRecurrence] = useState<"once" | "monthly">("monthly");
+  const [direction, setDirection] = useState<"expense" | "funding" | "withdrawal">("expense");
   const [newMonthly, setNewMonthly] = useState("5000");
   const [newCat, setNewCat] = useState<TreasuryLiability["category"]>("payroll");
 
@@ -74,6 +77,7 @@ export default function TreasuryManagementPage() {
         label: newLabel.trim(),
         monthlyUsd: Math.max(0, Number(newMonthly) || 0),
         category: newCat,
+        dueDate: dueDate || undefined, recurrence, direction,
       },
     ]);
     setNewLabel("");
@@ -142,6 +146,12 @@ export default function TreasuryManagementPage() {
         />
       </div>
 
+      <section className="bs-panel p-4 space-y-2">
+        <h2>Solvency by horizon</h2>
+        <p className="text-xs text-[#8792A5]">Immediately available cash is ${report.immediateCashUsd?.toLocaleString()}. Pool-backed exit estimates cover {((report.liquidityCoverageWeight ?? 0) * 100).toFixed(1)}% of marked assets. Funding entries are assumptions. Negative balances indicate a funding shortfall.</p>
+        <table className="w-full text-xs"><thead><tr><th>Days</th><th>Base cash balance</th><th>Bear</th><th>BLACKSWAN</th></tr></thead>
+          <tbody>{report.solvencyHorizons?.map((row) => <tr key={row.days}><td>{row.days}</td><td>${row.baseUsd.toFixed(0)}</td><td>${row.bearUsd.toFixed(0)}</td><td>${row.stressedUsd.toFixed(0)}</td></tr>)}</tbody></table>
+      </section>
       {report.concentrationWarning && (
         <div className="bs-panel p-3 text-xs text-[#FF5263] border-[#FF5263]/40">
           {report.concentrationWarning}
@@ -185,6 +195,9 @@ export default function TreasuryManagementPage() {
           </div>
 
           <form onSubmit={handleAddLiability} className="space-y-2 pt-2 border-t border-[#28313E]">
+            <label className="text-xs">First due date<input aria-label="First due date" className="bs-input" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} /></label>
+            <select aria-label="Cash flow recurrence" className="bs-input" value={recurrence} onChange={(e) => setRecurrence(e.target.value as typeof recurrence)}><option value="monthly">Monthly</option><option value="once">One time</option></select>
+            <select aria-label="Cash flow direction" className="bs-input" value={direction} onChange={(e) => setDirection(e.target.value as typeof direction)}><option value="expense">Expenditure</option><option value="funding">Assumed funding</option><option value="withdrawal">Withdrawal</option></select>
             <input
               type="text"
               value={newLabel}

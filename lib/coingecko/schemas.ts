@@ -160,7 +160,7 @@ export const OnchainTokenInfoSchema = z.object({
       holders: z
         .object({
           count: z.number().nullable().optional(),
-          distribution_percentage: z.record(z.string(), z.number()).optional(),
+          distribution_percentage: z.record(z.string(), z.union([z.number(), z.string()])).optional(),
         })
         .optional(),
     }),

@@ -1,3 +1,4 @@
+import { guardRequest } from "@/lib/security/request-guard";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { isValidSolanaAddress } from "@/lib/solana/decimals";
@@ -11,6 +12,8 @@ const QuerySchema = z.object({
 });
 
 export async function GET(req: NextRequest) {
+  const rejection = guardRequest(req);
+  if (rejection) return rejection;
   const parsed = QuerySchema.safeParse({
     address: req.nextUrl.searchParams.get("address") ?? "",
     network: req.nextUrl.searchParams.get("network") ?? "mainnet-beta",

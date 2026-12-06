@@ -116,7 +116,7 @@ function computeStrategyWeights(
           const p1 = priceHistoryUpToSignal[t]![i]!;
           if (p0 > 0) rets.push(p1 / p0 - 1);
         }
-        const annVol = sampleStdDev(rets) * Math.sqrt(365);
+        const annVol = sampleStdDev(rets) * Math.sqrt(config.annualizationDays ?? 365);
         return annVol > 1e-6 ? 1 / annVol : 0;
       });
       const sumInv = invVol.reduce((a, b) => a + b, 0);
@@ -135,7 +135,7 @@ function computeStrategyWeights(
           }
           portRets.push(pr);
         }
-        const realizedAnnVol = sampleStdDev(portRets) * Math.sqrt(365);
+        const realizedAnnVol = sampleStdDev(portRets) * Math.sqrt(config.annualizationDays ?? 365);
         const scalar = realizedAnnVol > 1e-6 ? Math.min(1, config.targetVolAnnual / realizedAnnVol) : 1;
         baseW = baseW.map((w) => w * scalar);
       }
@@ -177,6 +177,8 @@ export function runStrategyBacktest(options: {
   dailyLiquidityUsdByAsset?: Record<string, number>;
 }): BacktestResult {
   const { config } = options;
+  const annualizationDays = config.annualizationDays ?? 365;
+  const riskFreeRateAnnual = config.riskFreeRateAnnual ?? 0.04;
   const aligned = alignAssetPriceSeries(options.seriesByAsset, options.assetIds);
   const T = aligned.prices.length;
   const N = aligned.assetIds.length;
@@ -185,13 +187,14 @@ export function runStrategyBacktest(options: {
     throw new Error("Insufficient aligned historical observations (minimum 5 days required).");
   }
 
+  if (aligned.assetIds.length !== options.assetIds.length) throw new Error("Backtest requires historical coverage for every selected asset.");
   const normInit = options.assetIds
     .map((id, i) => ({ id, w: options.initialWeights[i] ?? 0 }))
     .filter((x) => aligned.assetIds.includes(x.id));
   const wSum = normInit.reduce((a, b) => a + b.w, 0);
   const initW = aligned.assetIds.map((id) => {
     const found = normInit.find((x) => x.id === id);
-    return wSum > 0 && found ? found.w / wSum : 1 / N;
+    return wSum > 0 && found ? found.w : 1 / N;
   });
 
   const symbols = aligned.assetIds.map((id) => {
@@ -206,11 +209,14 @@ export function runStrategyBacktest(options: {
 
   let cash = config.startingCapitalUsd;
   const shares = new Array<number>(N).fill(0);
+  const costBasis = new Array<number>(N).fill(0);
+  const closedTradePnl: number[] = [];
   let grossCash = config.startingCapitalUsd;
   const grossShares = new Array<number>(N).fill(0);
 
   // Equal-weight buy-and-hold benchmark starting on day 0
-  const bmShares = aligned.prices[0]!.map((p) =>
+  const evaluationIndex = Math.max(0, aligned.timestamps.findIndex((t) => t >= (config.evaluationStartTimestamp ?? 0)));
+  const bmShares = aligned.prices[evaluationIndex]!.map((p) =>
     p > 0 ? (config.startingCapitalUsd / N) / p : 0
   );
 
@@ -226,7 +232,7 @@ export function runStrategyBacktest(options: {
   let maxDrawdown = 0;
   let hasEnteredBuyAndHold = false;
 
-  for (let t = 0; t < T; t++) {
+  for (let t = Math.max(0, evaluationIndex - 1); t < T; t++) {
     const pricesToday = aligned.prices[t]!;
     const ts = aligned.timestamps[t]!;
 
@@ -266,6 +272,9 @@ export function runStrategyBacktest(options: {
         const qty = cappedAbs / p;
         const fee = cappedAbs * feeRate;
         const slip = cappedAbs * slipRate;
+        const basisRemoved = shares[ord.idx]! > 0 ? costBasis[ord.idx]! * qty / shares[ord.idx]! : 0;
+        costBasis[ord.idx]! -= basisRemoved;
+        closedTradePnl.push(cappedAbs - fee - slip - basisRemoved);
         shares[ord.idx]! -= qty;
         cash += Math.max(0, cappedAbs - fee - slip);
         totalTurnoverUsd += cappedAbs;
@@ -297,6 +306,7 @@ export function runStrategyBacktest(options: {
         const slip = notional * slipRate;
         const qty = notional / p;
         shares[ord.idx]! += qty;
+        costBasis[ord.idx]! += notional + fee + slip;
         cash = Math.max(0, cash - notional - fee - slip);
         totalTurnoverUsd += notional;
         totalTxCostUsd += fee + slip;
@@ -331,15 +341,15 @@ export function runStrategyBacktest(options: {
     const dd = peakEquity > 0 ? equity / peakEquity - 1 : 0;
     if (-dd > maxDrawdown) maxDrawdown = -dd;
 
-    equityCurve.push({ timestamp: ts, equity, grossEquity, benchmark, drawdown: dd });
+    if (t >= evaluationIndex) equityCurve.push({ timestamp: ts, equity, grossEquity, benchmark, drawdown: dd });
 
     // 3. After day t closes, evaluate signal using ONLY observations [0 .. t] to execute at t + 1 + delay (strictly future!)
     const execDay = t + 1 + delay;
-    if (execDay < T) {
+    if (execDay < T && execDay >= evaluationIndex) {
       const shouldSchedule =
         config.strategy === "buy_and_hold"
           ? !hasEnteredBuyAndHold
-          : t % rebEvery === 0;
+          : (t - Math.max(0, evaluationIndex - 1)) % rebEvery === 0;
 
       if (shouldSchedule) {
         if (config.strategy === "buy_and_hold") hasEnteredBuyAndHold = true;
@@ -361,8 +371,7 @@ export function runStrategyBacktest(options: {
   const dailyRets: number[] = [];
   let posDays = 0;
   let activeDays = 0;
-  let sumWins = 0;
-  let sumLosses = 0;
+
   for (let i = 1; i < equityCurve.length; i++) {
     const e0 = equityCurve[i - 1]!.equity;
     const e1 = equityCurve[i]!.equity;
@@ -370,12 +379,7 @@ export function runStrategyBacktest(options: {
     dailyRets.push(r);
     if (Math.abs(r) > 1e-10) {
       activeDays += 1;
-      if (r > 0) {
-        posDays += 1;
-        sumWins += r;
-      } else {
-        sumLosses += Math.abs(r);
-      }
+      if (r > 0) posDays += 1;
     }
   }
 
@@ -388,41 +392,49 @@ export function runStrategyBacktest(options: {
   const benchmarkReturn = finalBm / config.startingCapitalUsd - 1;
   const tradingDays = Math.max(1, equityCurve.length - 1);
   const netAnnualizedReturn =
-    finalEquity > 0 ? Math.pow(finalEquity / config.startingCapitalUsd, 365 / tradingDays) - 1 : -1;
+    finalEquity > 0 ? Math.pow(finalEquity / config.startingCapitalUsd, annualizationDays / tradingDays) - 1 : -1;
 
-  const annVol = sampleStdDev(dailyRets) * Math.sqrt(365);
-  const downside = Math.sqrt(mean(dailyRets.map((r) => Math.min(0, r) ** 2))) * Math.sqrt(365);
-  const sharpeRatio = annVol > 1e-12 ? (netAnnualizedReturn - 0.04) / annVol : null;
-  const sortinoRatio = downside > 1e-12 ? (netAnnualizedReturn - 0.04) / downside : null;
+  const annVol = sampleStdDev(dailyRets) * Math.sqrt(config.annualizationDays ?? 365);
+  const downside = Math.sqrt(mean(dailyRets.map((r) => Math.min(0, r) ** 2))) * Math.sqrt(config.annualizationDays ?? 365);
+  const sharpeRatio = annVol > 1e-12 ? (mean(dailyRets) * annualizationDays - riskFreeRateAnnual) / annVol : null;
+  const sortinoRatio = downside > 1e-12 ? (mean(dailyRets) * annualizationDays - riskFreeRateAnnual) / downside : null;
 
   let walkForwardSummary: BacktestResult["walkForwardSummary"];
   if (config.walkForwardEnabled && T > config.walkForwardInSampleDays + 15) {
     const foldLen = Math.max(15, Math.floor((T - config.walkForwardInSampleDays) / 3));
-    let folds = 0;
-    let sumOos = 0;
     let sumIs = 0;
+    let sumOos = 0;
+    let folds = 0;
     for (let start = 0; start + config.walkForwardInSampleDays + foldLen <= T; start += foldLen) {
-      const isEnd = start + config.walkForwardInSampleDays;
-      const oosEnd = isEnd + foldLen;
-      const isEq0 = equityCurve[start]!.equity;
-      const isEq1 = equityCurve[isEnd - 1]!.equity;
-      const oosEq1 = equityCurve[oosEnd - 1]!.equity;
-      sumIs += isEq0 > 0 ? isEq1 / isEq0 - 1 : 0;
-      sumOos += isEq1 > 0 ? oosEq1 / isEq1 - 1 : 0;
-      folds += 1;
+      const trainingEnd = start + config.walkForwardInSampleDays;
+      const outEnd = trainingEnd + foldLen;
+      const sliceSeries = (from: number, to: number) => Object.fromEntries(
+        aligned.assetIds.map((id, i) => [id, aligned.timestamps.slice(from, to).map((timestamp, j) => ({
+          timestamp, price: aligned.prices[from + j]![i]!,
+        }))]));
+      const candidates = [0.5, 1, 2].map((scale) => ({
+        ...config, walkForwardEnabled: false,
+        lookbackWindow: Math.max(2, Math.round(config.lookbackWindow * scale)),
+      }));
+      const trained = candidates.map((candidate) => ({
+        candidate,
+        result: runStrategyBacktest({ ...options, config: candidate, seriesByAsset: sliceSeries(start, trainingEnd) }),
+      })).sort((a, b) => b.result.netTotalReturn - a.result.netTotalReturn);
+      const winner = trained[0]!;
+      const future = runStrategyBacktest({
+        ...options, config: { ...winner.candidate, evaluationStartTimestamp: aligned.timestamps[trainingEnd]! },
+        seriesByAsset: sliceSeries(start, outEnd),
+      });
+      sumIs += winner.result.netTotalReturn;
+      sumOos += future.netTotalReturn;
+      folds++;
     }
-    if (folds > 0) {
-      walkForwardSummary = {
-        folds,
-        avgInSampleReturn: sumIs / folds,
-        avgOutOfSampleReturn: sumOos / folds,
-      };
-    }
+    if (folds) walkForwardSummary = { folds, avgInSampleReturn: sumIs / folds, avgOutOfSampleReturn: sumOos / folds };
   }
 
   return {
     config,
-    startTimestamp: aligned.timestamps[0]!,
+    startTimestamp: equityCurve[0]!.timestamp,
     endTimestamp: aligned.timestamps[T - 1]!,
     tradingDays,
     grossTotalReturn,
@@ -434,8 +446,9 @@ export function runStrategyBacktest(options: {
     sharpeRatio,
     sortinoRatio,
     tradeCount: trades.length,
-    winRate: activeDays > 0 ? posDays / activeDays : null,
-    profitFactor: sumLosses > 1e-12 ? sumWins / sumLosses : null,
+    winRate: closedTradePnl.length ? closedTradePnl.filter((p) => p > 0).length / closedTradePnl.length : null,
+    positiveReturnDayRatio: activeDays > 0 ? posDays / activeDays : null,
+    profitFactor: closedTradePnl.some((p) => p < 0) ? closedTradePnl.filter((p) => p > 0).reduce((a, b) => a + b, 0) / -closedTradePnl.filter((p) => p < 0).reduce((a, b) => a + b, 0) : null,
     totalTurnoverUsd,
     totalTransactionCostUsd: totalTxCostUsd,
     finalEquityUsd: finalEquity,

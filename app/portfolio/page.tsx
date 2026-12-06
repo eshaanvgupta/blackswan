@@ -6,6 +6,8 @@ import { Copy, Download, Plus, Trash2, Upload, Wallet } from "lucide-react";
 import { usePortfolioData } from "@/components/hooks/usePortfolioData";
 import { TerminalShell } from "@/components/layout/TerminalShell";
 import { MetricCard } from "@/components/ui/MetricCard";
+import { constantProductSwapCost } from "@/lib/liquidity/liquidity-engine";
+import { CRISIS_PRESETS, runCrisisSimulation } from "@/lib/scenarios/crisis-engine";
 import { parsePortfolioCsvImport, valuatePortfolio } from "@/lib/portfolio/valuation";
 import { isValidSolanaAddress } from "@/lib/solana/decimals";
 import { KNOWN_SOLANA_MINTS } from "@/lib/solana/known-mints";
@@ -169,6 +171,7 @@ function PortfolioCommandInner() {
     const file = e.target.files?.[0];
     if (!file) return;
     setImportError(null);
+    if (file.size > 5_000_000) { setImportError("Portfolio exceeds the 5 MB import limit."); return; }
     const text = await file.text();
     if (file.name.endsWith(".json")) {
       try {
@@ -226,6 +229,14 @@ function PortfolioCommandInner() {
     ? valuatePortfolio(comparedPortfolio, livePricesById)
     : null;
 
+  const coveredExitUsd = valuation.cashUsd + valuation.rows.reduce((sum, row) =>
+    sum + (row.isPriced && row.dexLiquidityUsd
+      ? constantProductSwapCost(row.valueUsd, row.dexLiquidityUsd, 25).outputUsd : 0), 0);
+  const uncoveredExitUsd = valuation.rows.filter((row) => row.isPriced && !row.dexLiquidityUsd)
+    .reduce((sum, row) => sum + row.valueUsd, 0);
+  const stressed = runCrisisSimulation({
+    portfolioName: portfolio.name, valuation, scenario: CRISIS_PRESETS.blackswan_protocol,
+  });
   return (
     <TerminalShell
       title="Portfolio Command Center"
@@ -275,6 +286,19 @@ function PortfolioCommandInner() {
         />
       </div>
 
+      <section className="bs-panel p-4 space-y-2 text-xs">
+        <h2 className="font-display text-sm">Liquidity-adjusted NAV and liquidation waterfall</h2>
+        <p>Pool-covered exit estimate ${coveredExitUsd.toLocaleString("en-US", { maximumFractionDigits: 2 })}.
+          Uncovered marked exposure ${uncoveredExitUsd.toLocaleString("en-US", { maximumFractionDigits: 2 })}.
+          Pool TVL is a depth proxy. Shared pools and concentrated liquidity can make aggregate exit estimates optimistic.</p>
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
+          {stressed.cascadeStages.map((stage) => <div className="bs-panel-2 p-2" key={stage.stage}>
+            <div>{stage.stage}</div><strong>${stage.valueUsd.toLocaleString("en-US", { maximumFractionDigits: 0 })}</strong>
+          </div>)}
+        </div>
+        <p>Price loss, depeg loss, execution cost and recoverable value use the active portfolio.
+          Execution costs for assets without observed pool depth use configured fees only.</p>
+      </section>
       {/* Solana Read-Only Wallet Inspector */}
       <div className="bs-panel p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">

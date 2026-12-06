@@ -11,8 +11,8 @@ import { useWorkspaceStore } from "@/lib/store/workspace-store";
 export default function IntelligenceCouncilPage() {
   const { portfolio, valuation, metrics } = usePortfolioData(90);
   const latestLiquidity = useWorkspaceStore((s) => s.latestLiquidity);
-  const latestMonteCarlo = useWorkspaceStore((s) => s.latestMonteCarlo);
-  const latestOptimization = useWorkspaceStore((s) => s.latestOptimization);
+  const latestMonteCarlo = useWorkspaceStore((s) => s.monteCarloRuns.find((r) => r.portfolioId === portfolio.id)?.result ?? null);
+  const latestOptimization = useWorkspaceStore((s) => s.optimizationRuns.find((r) => r.portfolioId === portfolio.id)?.result ?? null);
   const latestTokenSecurity = useWorkspaceStore((s) => s.latestTokenSecurity);
 
   const [llmNarrative, setLlmNarrative] = useState<string | null>(null);
@@ -24,10 +24,10 @@ export default function IntelligenceCouncilPage() {
       generateCouncilFindings({
         valuation,
         metrics,
-        liquidity: latestLiquidity,
+        liquidity: latestLiquidity && portfolio.positions.some((p) => p.solanaMint && (p.solanaMint === latestLiquidity.pool.baseTokenAddress || p.solanaMint === latestLiquidity.pool.quoteTokenAddress)) ? latestLiquidity : null,
         monteCarlo: latestMonteCarlo,
         optimization: latestOptimization,
-        tokenSecurity: latestTokenSecurity,
+        tokenSecurity: latestTokenSecurity && portfolio.positions.some((p) => p.solanaMint === latestTokenSecurity.mint) ? latestTokenSecurity : null,
       }),
     [
       valuation,
@@ -36,6 +36,7 @@ export default function IntelligenceCouncilPage() {
       latestMonteCarlo,
       latestOptimization,
       latestTokenSecurity,
+      portfolio.positions,
     ]
   );
 

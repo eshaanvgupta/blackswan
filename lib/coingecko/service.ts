@@ -419,14 +419,14 @@ export async function fetchSolanaTokenPricesByMint(
 ): Promise<{
   pricesByMint: Record<
     string,
-    { priceUsd: number | null; marketCapUsd: number | null; h24VolUsd: number | null; source: DataAttribution["source"]; retrievedAt: number }
+    { priceUsd: number | null; marketCapUsd: number | null; h24VolUsd: number | null; source: DataAttribution["source"]; retrievedAt: number; observationAt: number | null; freshness: DataAttribution["freshness"] }
   >;
   warning?: string;
 }> {
   const validMints = Array.from(new Set(mints.filter(isValidSolanaAddress)));
   const pricesByMint: Record<
     string,
-    { priceUsd: number | null; marketCapUsd: number | null; h24VolUsd: number | null; source: DataAttribution["source"]; retrievedAt: number }
+    { priceUsd: number | null; marketCapUsd: number | null; h24VolUsd: number | null; source: DataAttribution["source"]; retrievedAt: number; observationAt: number | null; freshness: DataAttribution["freshness"] }
   > = {};
   if (validMints.length === 0) return { pricesByMint };
 
@@ -463,6 +463,8 @@ export async function fetchSolanaTokenPricesByMint(
               priceUsd: Number.isFinite(p) ? p : null,
               marketCapUsd: rawMc ? Number(rawMc) : null,
               h24VolUsd: rawVol ? Number(rawVol) : null,
+              freshness: res.freshness,
+              observationAt: res.observationAt,
               source: res.source,
               retrievedAt: res.retrievedAt,
             };
@@ -497,6 +499,8 @@ export async function fetchSolanaTokenPricesByMint(
             priceUsd: row.price,
             marketCapUsd: row.marketCap,
             h24VolUsd: row.vol24h,
+            freshness: simple.attribution.freshness,
+            observationAt: simple.attribution.observationAt,
             source: simple.attribution.source,
             retrievedAt: simple.attribution.retrievedAt,
           };
@@ -593,7 +597,9 @@ export async function fetchSolanaPoolDetail(
 export async function fetchSolanaPoolOhlcv(
   poolAddress: string,
   timeframe: "day" | "hour" | "minute" = "hour",
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  token: string = "base",
+  limit = 120
 ): Promise<{ candles: (OhlcPoint & { volume: number })[]; attribution: DataAttribution; warning?: string }> {
   if (!isValidSolanaAddress(poolAddress)) {
     throw new CoinGeckoApiError("Invalid Solana pool address", "validation_error", 400, "ohlcv");
@@ -605,7 +611,7 @@ export async function fetchSolanaPoolOhlcv(
 
   const res = await coinGeckoClient.request({
     path,
-    params: { limit: 120 },
+    params: { limit: Math.min(1000, Math.max(1, limit)), token, currency: "usd", include_empty_intervals: false },
     schema: OnchainOhlcvSchema,
     ttlMs: 60_000,
     useGeckoTerminal: useGt,

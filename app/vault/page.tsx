@@ -13,13 +13,14 @@ import {
   verifyRiskReportHash,
 } from "@/lib/reports/report-engine";
 import { useWorkspaceStore } from "@/lib/store/workspace-store";
+import { RiskReportRecordSchema } from "@/lib/validation/schemas";
 import type { RiskReportRecord } from "@/lib/types";
 
 export default function RiskVaultPage() {
   const { portfolio, valuation, metrics } = usePortfolioData(90);
   const crisisRuns = useWorkspaceStore((s) => s.crisisRuns);
-  const latestMonteCarlo = useWorkspaceStore((s) => s.latestMonteCarlo);
-  const latestOptimization = useWorkspaceStore((s) => s.latestOptimization);
+  const latestMonteCarlo = useWorkspaceStore((s) => s.monteCarloRuns.find((r) => r.portfolioId === portfolio.id)?.result ?? null);
+  const latestOptimization = useWorkspaceStore((s) => s.optimizationRuns.find((r) => r.portfolioId === portfolio.id)?.result ?? null);
   const reports = useWorkspaceStore((s) => s.reports);
   const saveReportRecord = useWorkspaceStore((s) => s.saveReportRecord);
   const deleteReportRecord = useWorkspaceStore((s) => s.deleteReportRecord);
@@ -38,7 +39,7 @@ export default function RiskVaultPage() {
   const [attestingId, setAttestingId] = useState<string | null>(null);
 
   const handleGenerateReport = async () => {
-    const matchedCrisis = crisisRuns.find((c) => c.portfolioId === portfolio.id) ?? crisisRuns[0] ?? null;
+    const matchedCrisis = crisisRuns.find((c) => c.portfolioId === portfolio.id) ?? null;
     const datasetFingerprint = `${portfolio.id}:${valuation.rows.length}:${metrics?.observationsAligned ?? 0}:${Date.now()}`;
 
     const record = await createRiskReportRecord({
@@ -52,7 +53,7 @@ export default function RiskVaultPage() {
       crisisResult: matchedCrisis,
       monteCarloResult: latestMonteCarlo,
       optimizationResult: latestOptimization,
-      dataReferences: [
+      dataReferences: [...valuation.rows.flatMap((row) => row.attribution ? [row.attribution] : []),
         {
           assetId: portfolio.id,
           source: "computed",
@@ -104,11 +105,13 @@ export default function RiskVaultPage() {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const parsed = JSON.parse(await file.text()) as RiskReportRecord;
+      if (file.size > 5_000_000) throw new Error("Report exceeds the 5 MB import limit.");
+      const parsed = RiskReportRecordSchema.parse(JSON.parse(await file.text()));
       if (!parsed.payload || !parsed.sha256) {
         throw new Error("Invalid BLACKSWAN report JSON format.");
       }
       const check = await verifyRiskReportHash(parsed);
+      if (!check.matchesStoredHash) throw new Error("Report rejected because its SHA-256 hash does not match its contents.");
       await saveReportRecord(parsed);
       setStatusMessage(
         check.matchesStoredHash
@@ -128,6 +131,8 @@ export default function RiskVaultPage() {
     setAttestingId(rec.payload.id);
     setStatusMessage(null);
     try {
+      const check = await verifyRiskReportHash(rec);
+      if (!check.matchesStoredHash) throw new Error("Invalid report hash. Attestation refused.");
       const attestation = await signAndAttestDevnetProof({
         reportId: rec.payload.id,
         sha256: rec.sha256,

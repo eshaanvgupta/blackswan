@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { valuatePortfolio } from "@/lib/portfolio/valuation";
 import { computeQuantitativeMetrics } from "@/lib/quantitative/risk-engine";
@@ -23,9 +23,10 @@ export function usePortfolioData(
   const includeHistory = options.includeHistory ?? true;
   const portfolio = useActivePortfolio();
   const livePricesById = useWorkspaceStore((s) => s.livePricesById);
-  const assetHistories = useWorkspaceStore((s) => s.assetHistories);
   const preferences = useWorkspaceStore((s) => s.preferences);
   const setMarketAssets = useWorkspaceStore((s) => s.setMarketAssets);
+  const marketAttributionById = useWorkspaceStore((s) => s.marketAttributionById);
+  const liquidityById = useWorkspaceStore((s) => s.liquidityById);
   const setAssetHistory = useWorkspaceStore((s) => s.setAssetHistory);
   const setLatestQuantMetrics = useWorkspaceStore((s) => s.setLatestQuantMetrics);
 
@@ -35,7 +36,7 @@ export function usePortfolioData(
         new Set(
           portfolio.positions
             .map((p) => p.assetId)
-            .filter((id) => /^[a-z0-9-]+$/.test(id))
+            .filter((id) => /^(?:[a-z0-9-]+|solana:[1-9A-HJ-NP-Za-km-z]{32,44})$/.test(id))
         )
       ),
     [portfolio.positions]
@@ -60,6 +61,7 @@ export function usePortfolioData(
     },
     enabled: priceIdsKey.length > 0,
     staleTime: 40_000,
+    refetchInterval: 60_000,
   });
 
   useEffect(() => {
@@ -72,14 +74,10 @@ export function usePortfolioData(
   const historyQuery = useQuery({
     queryKey: ["cg-portfolio-history", priceIdsKey, historyDays],
     queryFn: async () => {
-      const ids = priceIdsKey.split(",").filter(Boolean).slice(0, 10);
+      const ids = priceIdsKey.split(",").filter(Boolean);
+      if (ids.length > 101) throw new Error("Portfolios support up to 100 assets plus the benchmark.");
       const out: Record<string, PricePoint[]> = {};
       for (const id of ids) {
-        const cached = assetHistories[`${id}:${historyDays}`];
-        if (cached && cached.length >= 10) {
-          out[id] = cached;
-          continue;
-        }
         try {
           const res = await fetch(
             `/api/cg/history?id=${encodeURIComponent(id)}&type=chart&days=${historyDays}`
@@ -97,30 +95,40 @@ export function usePortfolioData(
     },
     enabled: includeHistory && priceIdsKey.length > 0,
     staleTime: 300_000,
+    refetchInterval: 300_000,
   });
 
+  const mintKey = portfolio.positions.filter((p) => p.solanaMint).map((p) => `solana:${p.solanaMint}`).sort().join(",");
+  const poolQuery = useQuery({
+    queryKey: ["portfolio-mint-liquidity", mintKey],
+    enabled: Boolean(mintKey) && !portfolio.description?.includes("Solana devnet"),
+    staleTime: 120_000, refetchInterval: 120_000,
+    queryFn: async () => {
+      const response = await fetch(`/api/cg/markets?ids=${encodeURIComponent(mintKey)}`);
+      if (!response.ok) throw new Error("Portfolio pool liquidity is unavailable.");
+      return await response.json() as { assets: MarketAsset[] };
+    },
+  });
+  const appliedPoolData = useRef<unknown>(null);
+  useEffect(() => {
+    if (appliedPoolData.current === poolQuery.data) return;
+    appliedPoolData.current = poolQuery.data;
+    if (poolQuery.data) setMarketAssets(poolQuery.data.assets.map((asset) => ({ ...asset, id: portfolio.positions.find((p) => p.solanaMint === asset.solanaMint)?.assetId ?? asset.id })));
+  }, [poolQuery.data, setMarketAssets, portfolio.positions]);
+
   const valuation = useMemo(
-    () => valuatePortfolio(portfolio, livePricesById),
-    [portfolio, livePricesById]
+    () => valuatePortfolio(portfolio, livePricesById, liquidityById, marketAttributionById),
+    [portfolio, livePricesById, liquidityById, marketAttributionById]
   );
 
-  const seriesByAsset = useMemo(() => {
-    const merged: Record<string, PricePoint[]> = { ...(historyQuery.data ?? {}) };
-    for (const id of assetIds) {
-      const cached = assetHistories[`${id}:${historyDays}`];
-      if (cached && (!merged[id] || merged[id]!.length < cached.length)) {
-        merged[id] = cached;
-      }
-    }
-    return merged;
-  }, [historyQuery.data, assetHistories, assetIds, historyDays]);
+  const seriesByAsset = useMemo(() => historyQuery.data ?? {}, [historyQuery.data]);
 
   const metrics = useMemo(() => {
     const pricedRows = valuation.rows.filter((r) => r.isPriced && r.weight > 0);
     if (pricedRows.length === 0) return null;
     const bmId = preferences.defaultBenchmarkId || "bitcoin";
     const bmSeries =
-      seriesByAsset[bmId] ?? assetHistories[`${bmId}:${historyDays}`] ?? undefined;
+      seriesByAsset[bmId];
 
     return computeQuantitativeMetrics({
       seriesByAsset,
@@ -136,7 +144,7 @@ export function usePortfolioData(
       riskFreeRateAnnual: preferences.riskFreeRateAnnual,
       annualizationDays: preferences.annualizationDays,
     });
-  }, [valuation, seriesByAsset, assetHistories, historyDays, preferences]);
+  }, [valuation, seriesByAsset, preferences]);
 
   useEffect(() => {
     setLatestQuantMetrics(metrics);
@@ -152,7 +160,7 @@ export function usePortfolioData(
     priceError: marketsQuery.error instanceof Error ? marketsQuery.error.message : null,
     priceWarning: marketsQuery.data?.warning ?? null,
     refetchAll: async () => {
-      await Promise.all([marketsQuery.refetch(), historyQuery.refetch()]);
+      await Promise.all([marketsQuery.refetch(), historyQuery.refetch(), poolQuery.refetch()]);
     },
   };
 }

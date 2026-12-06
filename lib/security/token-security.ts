@@ -164,6 +164,10 @@ export function buildTokenSecurityReport(input: SecurityEvidenceInput): TokenSec
     availableWeight > 0 ? Math.round((weightedRisk / availableWeight) * 10) / 10 : null;
 
   return {
+    dataReferences: [
+      { assetId: input.mint, source: "solana_rpc", retrievedAt: input.retrievedAt, observationAt: input.retrievedAt, freshness: "live", currency: "usd" },
+      ...input.pools.map((p) => p.attribution),
+    ],
     mint: input.mint,
     retrievedAt: input.retrievedAt,
     tokenProgram: input.tokenProgram,

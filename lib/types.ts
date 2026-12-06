@@ -48,6 +48,7 @@ export interface MarketAsset {
   solanaMint?: string;
   assetClass: AssetClass;
   dexLiquidityUsd?: number | null;
+  liquidityPools?: DexPoolInfo[];
   realizedVolAnnual?: number | null;
   maxDrawdown?: number | null;
   attribution: DataAttribution;
@@ -176,6 +177,7 @@ export interface Portfolio {
   capitalUsd: number;
   cashUsd: number;
   rebalancingMode: RebalancingMode;
+  lastRebalancedAt?: number;
   positions: PortfolioPosition[];
   unpricedHoldings?: SolanaTokenHolding[];
   createdAt: number;
@@ -183,6 +185,7 @@ export interface Portfolio {
 }
 
 export interface PortfolioValuationRow {
+  attribution?: DataAttribution;
   positionId: string;
   assetId: string;
   symbol: string;
@@ -237,6 +240,9 @@ export interface AssetRiskContribution {
 }
 
 export interface QuantitativeMetrics {
+  coveredPortfolioWeight?: number;
+  excludedExposureUsd?: number;
+  analyticalCoverageComplete?: boolean;
   observationsAligned: number;
   missingObservationsFlagged: number;
   annualizationDays: number;
@@ -291,6 +297,7 @@ export interface OptimizationConstraints {
   useLiquidityCaps: boolean;
   maxPoolShare: number;
   excludedAssetIds: string[];
+  assetBounds?: Record<string, { min: number; max: number }>;
   targetReturnAnnual: number | null;
   riskAversion: number;
   cvarConfidence: number;
@@ -307,7 +314,9 @@ export interface EfficientFrontierPoint {
 export interface OptimizationResult {
   objective: OptimizationObjective;
   solverEngine: "highs_wasm" | "rust_wasm_fista" | "rust_wasm_erc" | "analytical";
-  status: "Optimal" | "Infeasible" | "Suboptimal" | "Error";
+  status: "Optimal" | "Feasible" | "Converged" | "Nonconverged" | "Infeasible" | "Suboptimal" | "Error";
+  solvedObjective?: OptimizationObjective;
+  convergenceResidual?: number;
   feasible: boolean;
   diagnostics: string[];
   runtimeMs: number;
@@ -483,6 +492,9 @@ export interface BacktestConfig {
   liquidityParticipationCap: number;
   walkForwardEnabled: boolean;
   walkForwardInSampleDays: number;
+  annualizationDays?: number;
+  riskFreeRateAnnual?: number;
+  evaluationStartTimestamp?: number;
 }
 
 export interface BacktestTrade {
@@ -513,6 +525,7 @@ export interface BacktestResult {
   sortinoRatio: number | null;
   tradeCount: number;
   winRate: number | null;
+  positiveReturnDayRatio?: number | null;
   profitFactor: number | null;
   totalTurnoverUsd: number;
   totalTransactionCostUsd: number;
@@ -536,7 +549,7 @@ export interface LiquidityAnalysis {
   estimatedTotalExecutionCostUsd: number;
   recoverableValueUsd: number;
   daysToExitAtTenPctAdv: number | null;
-  modelType: "exact_constant_product" | "clmm_depth_approximation";
+  modelType: "constant_product_tvl_approximation" | "clmm_depth_approximation";
   assumptionsNote: string;
   cliffCurve: {
     sizeUsd: number;
@@ -557,6 +570,7 @@ export interface TokenSecurityIndicator {
 }
 
 export interface TokenSecurityReport {
+  dataReferences?: DataAttribution[];
   mint: string;
   retrievedAt: number;
   tokenProgram: "spl-token" | "token-2022" | "unknown";
@@ -582,6 +596,9 @@ export interface TokenSecurityReport {
 }
 
 export interface TreasuryLiability {
+  dueDate?: string;
+  recurrence?: "once" | "monthly";
+  direction?: "expense" | "funding" | "withdrawal";
   id: string;
   label: string;
   monthlyUsd: number;
@@ -589,6 +606,10 @@ export interface TreasuryLiability {
 }
 
 export interface TreasuryReport {
+  immediateCashUsd?: number;
+  liquidityCoverageWeight?: number;
+  cashFlowProjection?: { date: string; baseUsd: number; bearUsd: number; stressedUsd: number; inflowUsd: number; outflowUsd: number }[];
+  solvencyHorizons?: { days: number; baseUsd: number; bearUsd: number; stressedUsd: number }[];
   portfolioId: string;
   totalValueUsd: number;
   liquidStablecoinUsd: number;

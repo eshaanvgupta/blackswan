@@ -27,7 +27,7 @@ export function generateCouncilFindings(inputs: {
       )[0]
     : undefined;
 
-  if (metrics && metrics.observationsAligned >= 5) {
+  if (metrics && metrics.analyticalCoverageComplete !== false && metrics.observationsAligned >= 5) {
     const annVol = metrics.annualizedVolatility;
     const severity =
       annVol > 0.75 || metrics.maxDrawdown > 0.45 || valuation.hhiConcentration > 0.5

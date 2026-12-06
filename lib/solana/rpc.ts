@@ -318,16 +318,10 @@ export async function fetchSolanaTransactionMemo(
 
   const memoStrings: string[] = [];
   for (const ix of tx.transaction.message.instructions) {
-    if (MEMO_PROGRAM_IDS.has(ix.programId) || ix.program === "spl-memo") {
+    if (MEMO_PROGRAM_IDS.has(ix.programId)) {
       if (typeof ix.parsed === "string") {
         memoStrings.push(ix.parsed);
       }
-    }
-  }
-  if (memoStrings.length === 0 && tx.meta?.logMessages) {
-    for (const log of tx.meta.logMessages) {
-      const m = log.match(/Memo \(len \d+\): "(.+)"$/);
-      if (m?.[1]) memoStrings.push(m[1]);
     }
   }
 

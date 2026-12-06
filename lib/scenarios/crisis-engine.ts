@@ -281,7 +281,8 @@ export function runCrisisSimulation(options: {
     });
   }
 
-  const cashUsd = valuation.cashUsd;
+  // Borrowing scales invested assets and the cash reserve proportionally.
+  const cashUsd = valuation.cashUsd * lev;
   const grossInitialTotal = initialValueUsd * lev;
   const debtUsd = initialValueUsd * (lev - 1);
   const grossPostShockTotal = postShockInvestedUsd + cashUsd;

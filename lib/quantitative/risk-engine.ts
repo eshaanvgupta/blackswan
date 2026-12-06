@@ -39,6 +39,9 @@ export function alignAssetPriceSeries(
     };
   }
 
+  const excluded = assetOrder.filter((id) => !activeAssets.includes(id));
+  if (excluded.length) warnings.push("Missing price history for " + excluded.join(", ") + ". Whole-portfolio analysis is unavailable.");
+
   const dailyMaps = new Map<string, Map<number, number>>();
   const allDayCounts = new Map<number, number>();
 
@@ -66,6 +69,15 @@ export function alignAssetPriceSeries(
     }
   }
   commonDays.sort((a, b) => a - b);
+  let segmentStart = 0;
+  for (let i = 1; i < commonDays.length; i++) {
+    if (commonDays[i]! - commonDays[i - 1]! !== 86_400_000) segmentStart = i;
+  }
+  if (segmentStart > 0) {
+    missingCount += segmentStart;
+    commonDays.splice(0, segmentStart);
+    warnings.push("Analysis uses the most recent contiguous daily interval. Earlier intervals separated by gaps are excluded.");
+  }
 
   if (missingCount > 0) {
     warnings.push(
@@ -247,6 +259,17 @@ export function computeQuantitativeMetrics(options: {
 
   const aligned = alignAssetPriceSeries(options.seriesByAsset, options.assetIds);
   const warnings = [...aligned.warnings];
+  const coveredWeight = Math.min(1, cashWeight + options.assetIds.reduce(
+    (sum, id, i) => sum + (aligned.assetIds.includes(id) ? options.weights[i] ?? 0 : 0), 0));
+  const excludedWeight = Math.max(0, 1 - coveredWeight);
+  const coverage = {
+    coveredPortfolioWeight: coveredWeight,
+    excludedExposureUsd: excludedWeight * options.portfolioValueUsd,
+    analyticalCoverageComplete: excludedWeight < 1e-8,
+  };
+  if (!coverage.analyticalCoverageComplete) {
+    warnings.push(`Historical coverage is ${(coveredWeight * 100).toFixed(1)}% of marked value. Whole-portfolio estimates are suppressed.`);
+  }
 
   const weightMap = new Map<string, number>();
   options.assetIds.forEach((id, i) => weightMap.set(id, options.weights[i] ?? 0));
@@ -259,9 +282,10 @@ export function computeQuantitativeMetrics(options: {
   const { arithmetic, logarithmic } = computeArithmeticAndLogReturns(aligned.prices);
   const T = arithmetic.length;
 
-  if (T < 2) {
+  if (T < 2 || !coverage.analyticalCoverageComplete) {
     warnings.push("Insufficient aligned return observations (minimum 2 daily returns required).");
     return {
+      ...coverage,
       observationsAligned: aligned.prices.length,
       missingObservationsFlagged: aligned.missingObservationsFlagged,
       annualizationDays,
@@ -451,7 +475,8 @@ export function computeQuantitativeMetrics(options: {
   }
 
   return {
-    observationsAligned: aligned.prices.length,
+    ...coverage,
+      observationsAligned: aligned.prices.length,
     missingObservationsFlagged: aligned.missingObservationsFlagged,
     annualizationDays,
     riskFreeRateAnnual,

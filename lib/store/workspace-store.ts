@@ -2,8 +2,11 @@
 
 import { create } from "zustand";
 import { vaultDb, type FullWorkspaceSnapshot, type UserPreferences } from "@/lib/storage/vault-db";
+import { PortfolioSchema, FullWorkspaceSnapshotSchema } from "@/lib/validation/schemas";
+import { rebalancePortfolio } from "@/lib/portfolio/rebalancing";
 import type {
   BacktestResult,
+  DataAttribution,
   CrisisResult,
   DexPoolInfo,
   LiquidityAnalysis,
@@ -123,7 +126,10 @@ interface WorkspaceState {
   watchlistIds: string[];
   marketAssets: MarketAsset[];
   livePricesById: Record<string, number>;
+  liquidityById: Record<string, number>;
+  marketAttributionById: Record<string, DataAttribution>;
   assetHistories: Record<string, PricePoint[]>;
+  historyRetrievedAt: Record<string, number>;
   latestWalletAnalysis: WalletAnalysisResult | null;
   latestQuantMetrics: QuantitativeMetrics | null;
   latestOptimization: OptimizationResult | null;
@@ -172,7 +178,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   watchlistIds: DEFAULT_WATCHLIST_IDS,
   marketAssets: [],
   livePricesById: {},
+  liquidityById: {},
+  marketAttributionById: {},
   assetHistories: {},
+  historyRetrievedAt: {},
   latestWalletAnalysis: null,
   latestQuantMetrics: null,
   latestOptimization: null,
@@ -247,12 +256,21 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   setMarketAssets: (assets) => {
     const nextPrices = { ...get().livePricesById };
+    const liquidityById = { ...get().liquidityById };
+    const marketAttributionById = { ...get().marketAttributionById };
     for (const a of assets) {
+      marketAttributionById[a.id] = a.attribution;
+      if (a.dexLiquidityUsd != null) liquidityById[a.id] = a.dexLiquidityUsd;
       if (a.currentPrice !== null && Number.isFinite(a.currentPrice)) {
         nextPrices[a.id] = a.currentPrice;
       }
     }
-    set({ marketAssets: assets, livePricesById: nextPrices });
+    const previousPortfolios = get().portfolios;
+    const portfolios = previousPortfolios.map((p) => rebalancePortfolio(p, nextPrices));
+    set({ marketAssets: assets, livePricesById: nextPrices, portfolios, liquidityById, marketAttributionById });
+    for (let i = 0; i < portfolios.length; i++) {
+      if (portfolios[i] !== previousPortfolios[i]) void vaultDb.savePortfolio(portfolios[i]!);
+    }
   },
 
   mergeLivePrices: (prices) => {
@@ -261,6 +279,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   setAssetHistory: (assetId, daysKey, points) => {
     set({
+      historyRetrievedAt: { ...get().historyRetrievedAt, [`${assetId}:${daysKey}`]: Date.now() },
       assetHistories: {
         ...get().assetHistories,
         [`${assetId}:${daysKey}`]: points,
@@ -275,15 +294,15 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   upsertPortfolio: async (p) => {
-    const updated = { ...p, updatedAt: Date.now() };
+    const updated = PortfolioSchema.parse({ ...rebalancePortfolio(p, get().livePricesById), updatedAt: Date.now() });
     const existing = get().portfolios;
     const exists = existing.some((item) => item.id === updated.id);
     const next = exists
       ? existing.map((item) => (item.id === updated.id ? updated : item))
       : [updated, ...existing];
     const nextPrefs = { ...get().preferences, activePortfolioId: updated.id };
-    set({ portfolios: next, activePortfolioId: updated.id, preferences: nextPrefs });
     await Promise.all([vaultDb.savePortfolio(updated), vaultDb.savePreferences(nextPrefs)]);
+    set({ portfolios: next, activePortfolioId: updated.id, preferences: nextPrefs });
   },
 
   deletePortfolio: async (id) => {
@@ -350,6 +369,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     set({
       latestWalletAnalysis: wallet,
       livePricesById: { ...get().livePricesById, ...pricesPatch },
+      marketAttributionById: { ...get().marketAttributionById,
+        ...Object.fromEntries(wallet.pricedHoldings.map((holding) =>
+          [holding.coingeckoId ?? `solana:${holding.mint}`, holding.attribution])) },
     });
     await get().upsertPortfolio(portfolio);
     return portfolio;
@@ -421,13 +443,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   importWorkspaceSnapshot: async (snap) => {
-    await vaultDb.clearAll();
-    for (const p of snap.portfolios) await vaultDb.savePortfolio(p);
-    if (snap.watchlistIds.length) await vaultDb.saveWatchlist(snap.watchlistIds);
-    for (const c of snap.crisisRuns) await vaultDb.saveCrisisRun(c);
-    for (const r of snap.reports) await vaultDb.saveReport(r);
-    if (snap.treasuryLiabilities.length) await vaultDb.saveTreasuryLiabilities(snap.treasuryLiabilities);
-    if (snap.preferences) await vaultDb.savePreferences(snap.preferences);
+    snap = FullWorkspaceSnapshotSchema.parse(snap);
+    await vaultDb.importWorkspace(snap);
 
     const finalPortfolios = snap.portfolios.length ? snap.portfolios : [EXAMPLE_PORTFOLIO];
     set({
@@ -435,6 +452,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       activePortfolioId: finalPortfolios[0]!.id,
       watchlistIds: snap.watchlistIds.length ? snap.watchlistIds : DEFAULT_WATCHLIST_IDS,
       crisisRuns: snap.crisisRuns,
+      monteCarloRuns: snap.monteCarloRuns,
+      optimizationRuns: snap.optimizationRuns,
+      backtestRuns: snap.backtestRuns,
+      latestQuantMetrics: null, latestMonteCarlo: null, latestOptimization: null,
+      latestWalletAnalysis: null, latestLiquidity: null, latestTokenSecurity: null,
+      assetHistories: {}, historyRetrievedAt: {}, livePricesById: {}, liquidityById: {}, marketAttributionById: {},
       reports: snap.reports,
       treasuryLiabilities: snap.treasuryLiabilities.length
         ? snap.treasuryLiabilities

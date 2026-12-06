@@ -11,6 +11,7 @@ import {
   setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
 import { getAddMemoInstruction } from "@solana-program/memo";
+import { RiskProofMemoSchema } from "@/lib/solana/proof-schema";
 import type { RiskProofAttestation } from "@/lib/types";
 
 export const DEFAULT_DEVNET_RPC =
@@ -18,13 +19,13 @@ export const DEFAULT_DEVNET_RPC =
 
 export function buildAttestationMemoPayload(sha256: string, methodologyVersion: string): string {
   // Strictly minimal metadata only — never upload portfolio holdings or balances on-chain.
-  return JSON.stringify({
+  return JSON.stringify(RiskProofMemoSchema.parse({
     p: "BLACKSWAN_RISK_PROOF",
     v: 1,
     sha256,
     mv: methodologyVersion,
     ts: Math.floor(Date.now() / 1000),
-  });
+  }));
 }
 
 export async function buildDevnetRiskProofTxBytes(options: {

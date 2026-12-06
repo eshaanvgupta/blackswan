@@ -114,9 +114,9 @@ export function analyzePoolLiquidity(options: {
     };
   });
 
-  const modelType = isConstantProduct ? "exact_constant_product" : "clmm_depth_approximation";
+  const modelType = isConstantProduct ? "constant_product_tvl_approximation" : "clmm_depth_approximation";
   const assumptionsNote = isConstantProduct
-    ? `Exact constant-product (x*y=k) reserve model using ${feeBps} bps fee and symmetric 50/50 USD depth proxy.`
+    ? `Approximate constant-product (x*y=k) model using ${feeBps} bps fee and symmetric 50/50 USD depth proxy.`
     : `Approximation for ${pool.poolType.replace("_", " ")} (${pool.dexId}) using total pool reserve proxy; exact concentrated-liquidity tick distribution is not supplied by aggregate pool endpoints.`;
 
   return {

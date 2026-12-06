@@ -39,6 +39,7 @@ export default function SettingsAndMethodologyPage() {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
+      if (file.size > 5_000_000) throw new Error("Workspace exceeds the 5 MB import limit.");
       const snap = JSON.parse(await file.text()) as FullWorkspaceSnapshot;
       if (snap.version !== 1 || !Array.isArray(snap.portfolios)) {
         throw new Error("Invalid workspace snapshot file.");

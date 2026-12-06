@@ -3,7 +3,7 @@
 > **Every portfolio looks safe until it isn't.**
 > *See the crash before you live through it.*
 
-BLACKSWAN is an institutional-grade cryptocurrency portfolio intelligence, quantitative risk management, and Solana on-chain liquidity terminal built for the **CoinGecko × Superteam Long Tail Hackathon** (*Trading & Financial Markets* track).
+BLACKSWAN is a cryptocurrency portfolio research application and Solana liquidity terminal built for the **CoinGecko × Superteam Long Tail Hackathon** (*Trading & Financial Markets* track). Its estimates are subject to the data coverage and execution-model limits below.
 
 ---
 
@@ -63,9 +63,9 @@ BLACKSWAN replaces superficial price tracking with independently verifiable quan
 - **Resilience**: Zod response schema validation, upstream host allowlisting, in-flight request deduplication, sliding-window rate-limit enforcement, bounded concurrency, LRU TTL caching with explicit `live`/`cached`/`stale`/`historical` attribution, bounded retries with `Retry-After` backoff, and `AbortSignal` timeouts.
 
 ### Solana Integration (`lib/solana/` & `components/wallet/`)
-- **Wallet Standard Discovery**: Auto-discovers Phantom, Solflare, Backpack, and any Wallet Standard extension via `@wallet-standard/app` (`StandardConnect`, `StandardEvents`, `SolanaSignAndSendTransaction`), handling account changes and explicit signing without ever requesting private keys or triggering automatic transactions on connect.
+- **Wallet Standard Discovery**: Discovers compatible Wallet Standard extensions via `@wallet-standard/app` (`StandardConnect`, `StandardEvents`, `SolanaSignAndSendTransaction`), handling account changes and explicit signing without requesting private keys or triggering automatic transactions on connect.
 - **Exact Mint & Decimal Pipeline**: Queries native SOL (`getBalance`) plus both SPL Token (`TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA`) and Token-2022 (`TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb`) via `getTokenAccountsByOwner`, aggregates duplicate token accounts by mint using `BigInt`, maps mints to CoinGecko assets strictly by verified base58 mint address, and separates unpriced holdings from total portfolio value.
-- **Solana Devnet Risk Proof**: Uses `@solana/kit` + `@solana-program/memo` to write ONLY `{ p: "BLACKSWAN_RISK_PROOF", v: 1, sha256, mv, ts }` on Solana Devnet (never exposing holdings on-chain), paired with `/api/solana/verify-proof` using `getTransaction` (`jsonParsed`) to verify memo hash equality.
+- **Solana Devnet Risk Proof**: Uses `@solana/kit` + `@solana-program/memo` to write ONLY `{ p: "BLACKSWAN_RISK_PROOF", v: 1, sha256, mv, ts }` on Solana Devnet (never exposing holdings on-chain). `/api/solana/verify-proof` requires the expected SHA-256 and checks a successful transaction containing the exact Memo program and schema. A live signed attestation has not yet been completed.
 
 ---
 
@@ -160,22 +160,28 @@ Measured locally on Node v24.16.0 / Windows (`tests/unit/benchmarks.test.ts`) ac
 
 | Workload | Measured Runtime | Engine |
 |---|---|---|
-| Portfolio Valuation (5 positions + cash) | `0.16 ms` | TypeScript |
-| Quantitative Risk Lab (alignment, covariance, VaR/ES matrix) | `6.80 ms` | TypeScript |
-| Backtest (365 days, Volatility Targeting + Walk-Forward) | `2.56 ms` | TypeScript |
-| Minimum Empirical CVaR Optimization (180 rows LP + 16-pt Frontier) | `94.22 ms` | HiGHS WASM |
-| Monte Carlo — 1,000 Paths (Student-t, 90d) | `35.01 ms` | Rust WASM |
-| Monte Carlo — 10,000 Paths (Student-t, 90d) | `244.16 ms` | Rust WASM |
-| Monte Carlo — 50,000 Paths (Student-t, 90d) | `1,256.68 ms` | Rust WASM |
+| Portfolio Valuation (5 positions + cash) | `0.26 ms` | TypeScript |
+| Quantitative Risk Lab (alignment, covariance, VaR/ES matrix) | `7.76 ms` | TypeScript |
+| Backtest (365 days, Volatility Targeting + Walk-Forward) | `11.06 ms` | TypeScript |
+| Minimum Empirical CVaR Optimization (180 rows LP + 16-pt Frontier) | `110.8 ms` | HiGHS WASM |
+| Monte Carlo — 1,000 Paths (Student-t, 90d) | `39.87 ms` | Rust WASM |
+| Monte Carlo — 10,000 Paths (Student-t, 90d) | `281.81 ms` | Rust WASM |
+| Monte Carlo — 50,000 Paths (Student-t, 90d) | `1,498.84 ms` | Rust WASM |
 
-- Production static client chunks (`.next/static`): `78` files, `3,614.9 KB` JS total across all lazy-loaded routes (`echarts`, `jspdf`, `highs` loaded only on demand).
-- Secret scan (`pnpm security:check`): `48` static files scanned, `0` violations.
+- Production build: passed on 2026-12-06. Browser suite: 4/4 passed across all 15 routes, with portfolio persistence, simulation, report export, optimization error handling, liquidity, backtesting, token security and mobile checks.
+- Automated calculations and integration suite: 41/41 passed. Authenticated live CoinGecko Analyst and Solana RPC tests: 4/4 passed, including mint pricing, pool candles, token information and holder entitlements.
+- Secret scan (`pnpm security:check`): `51` static bundle files scanned, `0` violations.
 - Dependency audit (`pnpm audit --prod`): `0` known vulnerabilities.
 
 ---
 
 ## Security Boundaries & Known Limitations
 
+- **Deployment URL**: Not available. A public hosting account and deployment authorization are required. **Demonstration URL**: Not available; no recorded demo has been produced.
+- **Verification scope**: The current browser suite exercises the listed workflows, but it does not test every control, import path, solver method, Monte Carlo method, crisis preset, or backtest strategy end to end. The live API tests validate representative CoinGecko Analyst and Solana endpoints, not every supported mint or pool. No real devnet wallet signature or transaction has been submitted.
+- **Execution models**: Pool-level liquidity estimates and constant-product impact are approximations for concentrated or bin-based pools; exact CLMM/DLMM quotes and shared-pool simultaneous liquidation are not implemented. There is no protocol-specific tick or bin state replay, cross-pool contagion network, or production DEX quote guarantee. Mark-to-market value can exceed immediately recoverable proceeds.
+- **Financial model limits**: Risk statistics describe only the historical assets and dates with coverage. Assets without usable history are excluded from analytical estimates and shown as uncovered exposure. Backtests and stress tests are research scenarios, not observed execution or an assurance of future solvency.
+- **Public API limits**: In-process request limits protect a single server instance. A multi-instance public deployment needs an external shared rate limiter or gateway policy before exposing model-backed routes at scale.
 - **Zero Credential Leakage**: `COINGECKO_API_KEY` and optional `COUNCIL_LLM_API_KEY` remain server-only.
 - **SSRF & Input Validation**: All route parameters are validated with Zod; Solana addresses are verified as valid base58 public keys; upstream CoinGecko & Solana RPC hostnames are strictly allowlisted (`pro-api.coingecko.com`, `api.coingecko.com`, `api.geckoterminal.com`, and configured `ALLOWED_SOLANA_RPC_HOSTS`).
 - **CSV Formula Injection Mitigation**: Leading `=`, `+`, `-`, `@`, `\t`, and `\r` characters are prefixed with `'` during CSV export and stripped on CSV import.

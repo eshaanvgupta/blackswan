@@ -1,3 +1,4 @@
+import { guardRequest } from "@/lib/security/request-guard";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
@@ -17,6 +18,8 @@ const QuerySchema = z.object({
 });
 
 export async function GET(req: NextRequest) {
+  const rejection = guardRequest(req);
+  if (rejection) return rejection;
   const parsed = QuerySchema.safeParse({
     mint: req.nextUrl.searchParams.get("mint") ?? "",
     network: req.nextUrl.searchParams.get("network") ?? "mainnet-beta",
@@ -30,13 +33,17 @@ export async function GET(req: NextRequest) {
     const cgTimeout = AbortSignal.any([req.signal, AbortSignal.timeout(6_000)]);
     const [rpcData, cgSecurity, poolsRes] = await Promise.all([
       fetchOnChainMintSecurity(mint, network, req.signal),
-      fetchSolanaTokenInfoAndHolders(mint, cgTimeout).catch(() => ({
+      (network === "devnet"
+        ? Promise.resolve({ gtScore: null, gtHolders: [], tokenInfoSource: null,
+            entitlementNote: "Devnet token security is based on devnet RPC only." })
+        : fetchSolanaTokenInfoAndHolders(mint, cgTimeout)).catch(() => ({
         gtScore: null,
         gtHolders: [],
         tokenInfoSource: null,
         entitlementNote: "CoinGecko security endpoints unavailable or timed out.",
       })),
-      fetchSolanaPoolsForToken(mint, cgTimeout).catch(() => ({ pools: [] as DexPoolInfo[] })),
+      (network === "devnet" ? Promise.resolve({ pools: [] as DexPoolInfo[] }) :
+        fetchSolanaPoolsForToken(mint, cgTimeout)).catch(() => ({ pools: [] as DexPoolInfo[] })),
     ]);
 
     const useCgHolders = cgSecurity.gtHolders.length > 0;

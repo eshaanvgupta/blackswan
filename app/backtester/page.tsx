@@ -12,6 +12,7 @@ import type { BacktestConfig, BacktestResult, BacktestStrategyId } from "@/lib/t
 
 export default function StrategyBacktesterPage() {
   const { portfolio, valuation, seriesByAsset } = usePortfolioData(180);
+  const preferences = useWorkspaceStore((s) => s.preferences);
   const recordBacktestRun = useWorkspaceStore((s) => s.recordBacktestRun);
 
   const [config, setConfig] = useState<BacktestConfig>({
@@ -33,9 +34,12 @@ export default function StrategyBacktesterPage() {
   });
 
   const [result, setResult] = useState<BacktestResult | null>(null);
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
+  const [comparisons, setComparisons] = useState<{ strategy: BacktestStrategyId; result: BacktestResult }[]>([]);
   const [error, setError] = useState<string | null>(null);
 
-  const handleRun = async () => {
+  const handleRun = async (compareAll = false) => {
     setError(null);
     const activeRows = valuation.rows.filter((r) => r.isPriced && r.weight > 0);
     if (activeRows.length === 0) {
@@ -44,13 +48,24 @@ export default function StrategyBacktesterPage() {
     }
 
     try {
-      const res = runStrategyBacktest({
-        config,
-        seriesByAsset,
+      const selectedSeries = Object.fromEntries(Object.entries(seriesByAsset).map(([assetId, points]) => [assetId,
+        points.filter((point) => (!startDate || point.timestamp >= Date.parse(startDate)) &&
+          (!endDate || point.timestamp < Date.parse(endDate) + 86400000))]));
+      const run = (strategy: BacktestStrategyId) => runStrategyBacktest({
+        config: { ...config, strategy, annualizationDays: preferences.annualizationDays, riskFreeRateAnnual: preferences.riskFreeRateAnnual },
+        seriesByAsset: selectedSeries,
         assetIds: activeRows.map((r) => r.assetId),
         symbols: activeRows.map((r) => r.symbol),
         initialWeights: activeRows.map((r) => r.weight),
+        dailyLiquidityUsdByAsset: Object.fromEntries(activeRows.filter((r) => r.dexLiquidityUsd)
+          .map((r) => [r.assetId, r.dexLiquidityUsd!])),
       });
+      const res = run(config.strategy);
+      if (compareAll) {
+        const strategies: BacktestStrategyId[] = ["buy_and_hold", "equal_weight_rebalance", "ma_crossover",
+          "momentum", "mean_reversion", "volatility_targeting", "risk_budget", "drawdown_defensive"];
+        setComparisons(strategies.map((strategy) => ({ strategy, result: run(strategy) })));
+      }
       setResult(res);
       await recordBacktestRun(portfolio.id, res);
     } catch (err) {
@@ -115,6 +130,14 @@ export default function StrategyBacktesterPage() {
       title="Strategy Backtester"
       subtitle="Strict no-lookahead bar-close signal generation, next-bar execution, cash accounting & walk-forward testing"
     >
+      <div className="bs-panel p-3 flex flex-wrap gap-3 text-xs">
+        <label>Start date <input aria-label="Backtest start date" className="bs-input" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} /></label>
+        <label>End date <input aria-label="Backtest end date" className="bs-input" type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} /></label>
+        <button className="bs-btn-ghost" onClick={() => void handleRun(true)}>Compare eight strategies</button>
+        <span>Pool TVL is a rough daily participation ceiling when available. Missing depth leaves a strategy unbounded.</span>
+      </div>
+      {comparisons.length > 0 && <table className="bs-panel w-full text-xs"><thead><tr><th>Strategy</th><th>Net return</th><th>Max drawdown</th><th>Trades</th></tr></thead>
+        <tbody>{comparisons.map(({ strategy, result }) => <tr key={strategy}><td>{strategy.replace(/_/g, " ")}</td><td>{(result.netTotalReturn * 100).toFixed(2)}%</td><td>{(result.maxDrawdown * 100).toFixed(2)}%</td><td>{result.tradeCount}</td></tr>)}</tbody></table>}
       <div className="grid lg:grid-cols-12 gap-4">
         <div className="lg:col-span-4 bs-panel p-4 space-y-3">
           <h2 className="font-display text-sm font-semibold">Strategy &amp; Execution Rules</h2>

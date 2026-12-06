@@ -59,7 +59,7 @@ export async function verifyRiskReportHash(record: RiskReportRecord): Promise<{
   const recalculatedSha256 = await computeSha256Hex(canonical);
   return {
     recalculatedSha256,
-    matchesStoredHash: recalculatedSha256 === record.sha256,
+    matchesStoredHash: recalculatedSha256 === record.sha256 && record.canonicalJson === canonical,
   };
 }
 

@@ -3,6 +3,9 @@ import { resolveCoinGeckoConfig } from "@/lib/coingecko/client";
 import {
   fetchMarketAssets,
   fetchSolanaPoolsForToken,
+  fetchSolanaTokenInfoAndHolders,
+  fetchSolanaPoolOhlcv,
+  fetchSolanaTokenPricesByMint,
 } from "@/lib/coingecko/service";
 import { fetchOnChainMintSecurity, fetchWalletOnChainBalances } from "@/lib/solana/rpc";
 
@@ -39,6 +42,28 @@ describe.skipIf(!SHOULD_RUN)("Live CoinGecko & Solana RPC Verification", () => {
       solPoolsFound: pools.pools.length,
       topPool: pools.pools[0]?.name,
     });
+  });
+
+  it("validates authenticated mint prices, token security, pool history and entitlements", async () => {
+    const mint = "So11111111111111111111111111111111111111112";
+    const config = resolveCoinGeckoConfig();
+    if (!config.apiKey || (config.tier !== "analyst" && config.tier !== "pro")) return;
+    const quote = await fetchSolanaTokenPricesByMint([mint]);
+    expect(quote.pricesByMint[mint]?.priceUsd).toBeGreaterThan(0);
+    expect(quote.pricesByMint[mint]?.source).toBe("coingecko_pro");
+    const pools = await fetchSolanaPoolsForToken(mint);
+    expect(pools.pools.length).toBeGreaterThan(0);
+    const pool = pools.pools.find((item) => item.baseTokenAddress === mint || item.quoteTokenAddress === mint);
+    expect(pool).toBeDefined();
+    if (pool) {
+      const candles = await fetchSolanaPoolOhlcv(pool.address, "day", undefined, mint, 5);
+      expect(candles.candles.length).toBeGreaterThan(0);
+      expect(candles.attribution.poolOrExchangeId).toBe(pool.address);
+    }
+    const info = await fetchSolanaTokenInfoAndHolders(mint);
+    expect(info.tokenInfoSource).toBe("coingecko_pro");
+    expect(info.entitlementNote).toBeNull();
+    expect(info.gtHolders.length).toBeGreaterThan(0);
   });
 
   it("queries live public Solana wallet balances without signature", async () => {

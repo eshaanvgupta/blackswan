@@ -58,9 +58,12 @@ export default function MonteCarloExplorerPage() {
       return;
     }
 
+    if (aligned.assetIds.length !== activeRows.length || !valuation.valuationComplete) {
+      setError("Simulation requires complete valuation and history for every holding. Missing exposure cannot be assumed risk-free.");
+      return;
+    }
     const alignedRows = aligned.assetIds.map((id) => activeRows.find((r) => r.assetId === id)!);
-    const wSum = alignedRows.reduce((a, r) => a + r.weight, 0);
-    const weights = alignedRows.map((r) => (wSum > 0 ? r.weight / wSum : 1 / alignedRows.length));
+    const weights = alignedRows.map((r) => r.weight);
     const meanLogDaily = alignedRows.map((_, i) => mean(logarithmic.map((row) => row[i]!)));
 
     const ac = new AbortController();
@@ -74,6 +77,7 @@ export default function MonteCarloExplorerPage() {
           config,
           initialCapitalUsd: valuation.totalPricedValueUsd,
           weights,
+          cashWeight: valuation.cashUsd / valuation.totalPricedValueUsd,
           meanLogDaily,
           covDaily: metrics?.covarianceMatrixDaily ?? [],
           returnsHistoryDaily: arithmetic,

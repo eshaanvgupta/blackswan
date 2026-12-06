@@ -139,6 +139,11 @@ export default function QuantitativeRiskLabPage() {
       title="Quantitative Risk Laboratory"
       subtitle={`Aligned covariance, component risk contributions & VaR/CVaR matrix for ${portfolio.name}`}
     >
+      {metrics && <p className="text-xs text-[#8792A5]">Historical coverage
+        {" "}{((metrics.coveredPortfolioWeight ?? 1) * 100).toFixed(1)}% of marked value.
+        Excluded exposure ${(metrics.excludedExposureUsd ?? 0).toLocaleString("en-US", { maximumFractionDigits: 2 })}.
+        {metrics.analyticalCoverageComplete === false && " Whole-portfolio risk estimates are unavailable."}
+      </p>}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-xs text-[#8792A5]">
           Aligned Observations:{" "}
@@ -178,47 +183,47 @@ export default function QuantitativeRiskLabPage() {
       <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3">
         <MetricCard
           label="Ann. Return"
-          value={metrics ? `${(metrics.annualizedReturn * 100).toFixed(2)}%` : "—"}
+          value={metrics && metrics.analyticalCoverageComplete !== false ? `${(metrics.annualizedReturn * 100).toFixed(2)}%` : "—"}
           tone={(metrics?.annualizedReturn ?? 0) >= 0 ? "positive" : "risk"}
           tooltip="Compounded annualized return using 365 days/year."
         />
         <MetricCard
           label="Ann. Volatility"
-          value={metrics ? `${(metrics.annualizedVolatility * 100).toFixed(2)}%` : "—"}
+          value={metrics && metrics.analyticalCoverageComplete !== false ? `${(metrics.annualizedVolatility * 100).toFixed(2)}%` : "—"}
           tone="gold"
           tooltip="sqrt(w^T * Sigma * w) * sqrt(365)"
         />
         <MetricCard
           label="Downside Dev."
-          value={metrics ? `${(metrics.downsideDeviationAnnual * 100).toFixed(2)}%` : "—"}
+          value={metrics && metrics.analyticalCoverageComplete !== false ? `${(metrics.downsideDeviationAnnual * 100).toFixed(2)}%` : "—"}
           tooltip="Annualized root mean squared negative excess return below risk-free rate."
         />
         <MetricCard
           label="Max Drawdown"
-          value={metrics ? `-${(metrics.maxDrawdown * 100).toFixed(2)}%` : "—"}
-          subvalue={metrics ? `${metrics.maxDrawdownDurationDays}d longest` : undefined}
+          value={metrics && metrics.analyticalCoverageComplete !== false ? `-${(metrics.maxDrawdown * 100).toFixed(2)}%` : "—"}
+          subvalue={metrics && metrics.analyticalCoverageComplete !== false ? `${metrics.maxDrawdownDurationDays}d longest` : undefined}
           tone="risk"
         />
         <MetricCard
           label="Sharpe Ratio"
-          value={metrics?.sharpeRatio !== null && metrics ? metrics.sharpeRatio.toFixed(2) : "N/A"}
+          value={metrics?.sharpeRatio !== null && metrics && metrics.analyticalCoverageComplete !== false ? metrics.sharpeRatio.toFixed(2) : "N/A"}
           tone="cyan"
           tooltip="(R_annual - R_f) / Vol_annual"
         />
         <MetricCard
           label="Sortino Ratio"
-          value={metrics?.sortinoRatio !== null && metrics ? metrics.sortinoRatio.toFixed(2) : "N/A"}
+          value={metrics?.sortinoRatio !== null && metrics && metrics.analyticalCoverageComplete !== false ? metrics.sortinoRatio.toFixed(2) : "N/A"}
           tooltip="(R_annual - R_f) / DownsideDev_annual"
         />
         <MetricCard
           label="Calmar Ratio"
-          value={metrics?.calmarRatio !== null && metrics ? metrics.calmarRatio.toFixed(2) : "N/A"}
+          value={metrics?.calmarRatio !== null && metrics && metrics.analyticalCoverageComplete !== false ? metrics.calmarRatio.toFixed(2) : "N/A"}
           tooltip="Annualized Return / Max Drawdown"
         />
         <MetricCard
           label="Beta (vs BTC)"
           value={
-            metrics?.betaToBenchmark !== null && metrics ? metrics.betaToBenchmark.toFixed(2) : "N/A"
+            metrics?.betaToBenchmark !== null && metrics && metrics.analyticalCoverageComplete !== false ? metrics.betaToBenchmark.toFixed(2) : "N/A"
           }
           subvalue={
             metrics?.trackingErrorAnnual !== null && metrics

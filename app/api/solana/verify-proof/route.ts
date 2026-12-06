@@ -1,16 +1,20 @@
+import { guardRequest } from "@/lib/security/request-guard";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { matchesRiskProofMemo } from "@/lib/solana/proof-schema";
 import { fetchSolanaTransactionMemo } from "@/lib/solana/rpc";
 
 export const dynamic = "force-dynamic";
 
 const QuerySchema = z.object({
   signature: z.string().trim().min(64).max(100),
-  expectedSha256: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
+  expectedSha256: z.string().regex(/^[a-f0-9]{64}$/i),
   network: z.enum(["devnet", "mainnet-beta"]).optional().default("devnet"),
 });
 
 export async function GET(req: NextRequest) {
+  const rejection = guardRequest(req);
+  if (rejection) return rejection;
   const parsed = QuerySchema.safeParse({
     signature: req.nextUrl.searchParams.get("signature") ?? "",
     expectedSha256: req.nextUrl.searchParams.get("expectedSha256") ?? undefined,
@@ -36,16 +40,14 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const expected = parsed.data.expectedSha256?.toLowerCase();
-    const matchedMemo = expected
-      ? tx.memos.find((m) => m.toLowerCase().includes(expected))
-      : tx.memos[0];
+    const expected = parsed.data.expectedSha256.toLowerCase();
+    const matchedMemo = tx.memos.find((memo) => matchesRiskProofMemo(memo, expected));
 
     return NextResponse.json(
       {
         found: true,
         succeeded: tx.succeeded,
-        verified: Boolean(tx.succeeded && matchedMemo && (!expected || matchedMemo.toLowerCase().includes(expected))),
+        verified: Boolean(tx.succeeded && matchedMemo),
         slot: tx.slot,
         blockTime: tx.blockTime,
         memos: tx.memos,

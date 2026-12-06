@@ -1,13 +1,21 @@
-import type { Portfolio, PortfolioPosition, PortfolioValuation, PortfolioValuationRow } from "@/lib/types";
+import type { Portfolio, PortfolioPosition, PortfolioValuation, PortfolioValuationRow, DataAttribution } from "@/lib/types";
 
 export function valuatePortfolio(
   portfolio: Portfolio,
   livePrices?: Record<string, number | null | undefined>,
-  liveLiquidity?: Record<string, number | null | undefined>
+  liveLiquidity?: Record<string, number | null | undefined>,
+  attributions?: Record<string, DataAttribution>
 ): PortfolioValuation {
   const rawRows: Omit<PortfolioValuationRow, "weight">[] = [];
   let investedValueUsd = 0;
   let unpricedCount = 0;
+  const quantityValue = portfolio.positions.filter((p) => p.inputMode === "quantity")
+    .reduce((sum, p) => sum + Math.max(0, p.quantity) * Math.max(0, livePrices?.[p.assetId] ?? p.currentPrice ?? 0), 0);
+  const weightTotal = portfolio.positions.filter((p) => p.inputMode === "weight")
+    .reduce((sum, p) => sum + Math.max(0, p.targetWeight), 0);
+  const requestedWeightCapital = Math.max(0, portfolio.capitalUsd) * weightTotal;
+  const availableWeightCapital = Math.max(0, portfolio.capitalUsd - portfolio.cashUsd - quantityValue);
+  const budgetScale = requestedWeightCapital > 0 ? Math.min(1, availableWeightCapital / requestedWeightCapital) : 1;
 
   for (const pos of portfolio.positions) {
     const livePrice = livePrices?.[pos.assetId];
@@ -21,10 +29,11 @@ export function valuatePortfolio(
     let valueUsd = 0;
 
     if (pos.inputMode === "weight") {
-      const targetUsd = Math.max(0, portfolio.capitalUsd) * Math.max(0, pos.targetWeight);
+      const targetUsd = Math.max(0, portfolio.capitalUsd) * Math.max(0, pos.targetWeight) * budgetScale;
       if (isPriced && priceUsd > 0) {
-        quantity = targetUsd / priceUsd;
-        valueUsd = targetUsd;
+        const fixed = portfolio.rebalancingMode !== "constant_weight" && pos.quantity > 0;
+        quantity = fixed ? pos.quantity : targetUsd / priceUsd;
+        valueUsd = quantity * priceUsd;
       } else {
         quantity = 0;
         valueUsd = 0;
@@ -51,6 +60,10 @@ export function valuatePortfolio(
     const liq = liveLiquidity?.[pos.assetId] ?? pos.dexLiquidityUsd ?? null;
 
     rawRows.push({
+      attribution: attributions?.[pos.assetId] ?? (pos.currentPrice !== null ? {
+        assetId: pos.assetId, source: "user_input", retrievedAt: portfolio.updatedAt,
+        observationAt: null, currency: "usd", freshness: "cached",
+      } : undefined),
       positionId: pos.id,
       assetId: pos.assetId,
       symbol: pos.symbol,

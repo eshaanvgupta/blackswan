@@ -1,3 +1,4 @@
+import { guardRequest, readBoundedJson } from "@/lib/security/request-guard";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -21,6 +22,8 @@ const InterpretBodySchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
+  const rejection = guardRequest(req);
+  if (rejection) return rejection;
   const apiUrl = process.env.COUNCIL_LLM_API_URL?.trim();
   const apiKey = process.env.COUNCIL_LLM_API_KEY?.trim();
   const model = process.env.COUNCIL_LLM_MODEL?.trim();
@@ -34,9 +37,13 @@ export async function POST(req: NextRequest) {
     });
   }
 
+  const ownerToken = process.env.COUNCIL_ACCESS_TOKEN;
+  if (!ownerToken || req.headers.get("authorization") !== `Bearer ${ownerToken}`) {
+    return NextResponse.json({ error: "Owner authentication is required for model-backed requests." }, { status: 401 });
+  }
   let bodyJson: unknown;
   try {
-    bodyJson = await req.json();
+    bodyJson = await readBoundedJson(req);
   } catch {
     return NextResponse.json({ error: "Invalid JSON payload" }, { status: 400 });
   }

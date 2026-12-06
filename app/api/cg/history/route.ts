@@ -1,5 +1,7 @@
+import { guardRequest } from "@/lib/security/request-guard";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { fetchMintHistory } from "@/lib/coingecko/mint-data";
 import { CoinGeckoApiError } from "@/lib/coingecko/client";
 import {
   fetchAssetMarketChart,
@@ -10,7 +12,7 @@ import {
 export const dynamic = "force-dynamic";
 
 const QuerySchema = z.object({
-  id: z.string().regex(/^[a-z0-9-]+$/).max(100),
+  id: z.string().regex(/^(?:[a-z0-9-]+|solana:[1-9A-HJ-NP-Za-km-z]{32,44})$/).max(100),
   type: z.enum(["chart", "range", "ohlc"]).optional().default("chart"),
   days: z.coerce.number().int().min(1).max(3650).optional().default(90),
   from: z.coerce.number().int().min(1262304000).optional(),
@@ -19,6 +21,8 @@ const QuerySchema = z.object({
 });
 
 export async function GET(req: NextRequest) {
+  const rejection = guardRequest(req);
+  if (rejection) return rejection;
   const raw = Object.fromEntries(req.nextUrl.searchParams.entries());
   const parsed = QuerySchema.safeParse(raw);
   if (!parsed.success) {
@@ -30,6 +34,10 @@ export async function GET(req: NextRequest) {
 
   try {
     const { id, type, days, from, to, vsCurrency } = parsed.data;
+    if (id.startsWith("solana:")) {
+      if (type !== "chart" || vsCurrency !== "usd") return NextResponse.json({ error: "Mint history supports daily USD charts." }, { status: 400 });
+      return NextResponse.json(await fetchMintHistory(id.slice(7), days, req.signal));
+    }
     if (type === "ohlc") {
       const result = await fetchAssetOhlc(id, days, vsCurrency, req.signal);
       return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });

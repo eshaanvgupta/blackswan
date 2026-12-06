@@ -11,6 +11,7 @@ export interface MonteCarloEngineInput {
   config: MonteCarloConfig;
   initialCapitalUsd: number;
   weights: number[];
+  cashWeight?: number;
   meanLogDaily: number[];
   covDaily: number[][];
   returnsHistoryDaily: number[][]; // [T][N] arithmetic daily returns
@@ -59,7 +60,20 @@ export async function runMonteCarloSimulation(
   onProgress?: (pct: number) => void
 ): Promise<MonteCarloResult> {
   const started = performance.now();
-  const { config, initialCapitalUsd, weights, meanLogDaily, covDaily, returnsHistoryDaily } = input;
+  const { config, initialCapitalUsd } = input;
+  const cashWeight = input.cashWeight ?? 0;
+  const weights = cashWeight > 0 ? [...input.weights, cashWeight] : input.weights;
+  const meanLogDaily = cashWeight > 0 ? [...input.meanLogDaily, 0] : input.meanLogDaily;
+  const covDaily = cashWeight > 0
+    ? [...input.covDaily.map((row) => [...row, 0]), Array(weights.length).fill(0)]
+    : input.covDaily;
+  const returnsHistoryDaily = cashWeight > 0
+    ? input.returnsHistoryDaily.map((row) => [...row, 0])
+    : input.returnsHistoryDaily;
+  if (weights.some((w) => !Number.isFinite(w) || w < 0) ||
+      Math.abs(weights.reduce((sum, w) => sum + w, 0) - 1) > 1e-8) {
+    throw new Error("Asset and cash weights must reconcile to 100%.");
+  }
   const nAssets = weights.length;
 
   if (nAssets === 0 || initialCapitalUsd <= 0) {
@@ -91,8 +105,14 @@ export async function runMonteCarloSimulation(
 
   const dailyDriftAdj = config.driftShockAnnual / 365;
   const muArr = new Float64Array(
-    meanLogDaily.map((m) => m + dailyDriftAdj)
+    meanLogDaily.map((m, i) => cashWeight > 0 && i === nAssets - 1 ? 0 : m + dailyDriftAdj)
   );
+  // PSD stabilization adds a numerical diagonal floor. Remove it from cash.
+  if (cashWeight > 0) {
+    for (let i = 0; i < nAssets; i++) {
+      cholFlat[(nAssets - 1) * nAssets + i] = 0;
+    }
+  }
   const weightsArr = new Float64Array(weights);
 
   const T = returnsHistoryDaily.length;

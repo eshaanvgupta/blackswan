@@ -62,6 +62,7 @@ export interface OptimizationProblemInput {
   annualizationDays?: number;
   objective: OptimizationObjective;
   constraints: OptimizationConstraints;
+  computeFrontier?: boolean;
 }
 
 function fmt(num: number): string {
@@ -129,10 +130,12 @@ export function computeEffectiveBounds(input: OptimizationProblemInput): {
       ub[i] = 0;
       continue;
     }
-    const low = c.longOnly ? Math.max(0, c.minWeight) : Math.max(-1, c.minWeight);
-    let high = Math.min(c.maxWeight, c.maxConcentration);
+    const individual = c.assetBounds?.[input.assetIds[i]!];
+    const low = Math.max(c.longOnly ? 0 : -1, individual?.min ?? c.minWeight);
+    let high = Math.min(individual?.max ?? c.maxWeight, c.maxConcentration);
     if (c.useLiquidityCaps || input.objective === "liquidity_constrained") {
       const poolLiq = input.dexLiquidityUsd[i];
+      if (poolLiq == null) conflicts.push(`Liquidity cap cannot be verified for ${input.symbols[i]} because depth is unavailable.`);
       if (poolLiq !== null && poolLiq !== undefined && input.portfolioValueUsd > 0) {
         const capW = (c.maxPoolShare * poolLiq) / input.portfolioValueUsd;
         high = Math.min(high, Math.max(0, capW));
@@ -597,6 +600,7 @@ export async function runPortfolioOptimization(
 
   let solverEngine: OptimizationResult["solverEngine"] = "highs_wasm";
   let rawStatus = "Optimal";
+  let solvedObjective = input.objective;
   let weights: number[] | null = null;
   let objectiveValue = 0;
 
@@ -636,6 +640,7 @@ export async function runPortfolioOptimization(
       diagnostics.push(
         "No eligible asset exceeds the risk-free rate over the estimation window; falling back to minimum-variance optimization."
       );
+      solvedObjective = "min_variance";
       const res = await solveWithHighsQp(input, covAnnual, lb, ub, "min_variance");
       rawStatus = res.status;
       weights = res.weights;
@@ -711,7 +716,7 @@ export async function runPortfolioOptimization(
 
   // Compute true 16-point efficient frontier via repeated target-return QP solves
   const efficientFrontier: EfficientFrontierPoint[] = [];
-  if (verified.feasible && n >= 2) {
+  if (verified.feasible && n >= 2 && input.computeFrontier !== false) {
     const muAnnual = input.meanReturnsDaily.map((m) => m * annDays);
     const minVarSol = await solveWithHighsQp(input, covAnnual, lb, ub, "min_variance");
     if (minVarSol.weights) {
@@ -731,6 +736,8 @@ export async function runPortfolioOptimization(
         );
         if (fSol.weights) {
           const fw = fSol.weights.map((w) => (Math.abs(w) < 1e-9 ? 0 : w));
+          const pointInput = { ...input, objective: "target_return_min_variance" as const, constraints: { ...input.constraints, targetReturnAnnual: target } };
+          if (!verifyOptimizationSolution(fw, pointInput, lb, ub).feasible) continue;
           const ret = fw.reduce((acc, w, i) => acc + w * muAnnual[i]!, 0);
           const vol = Math.sqrt(portfolioVariance(fw, covAnnual));
           efficientFrontier.push({
@@ -747,7 +754,14 @@ export async function runPortfolioOptimization(
   return {
     objective: input.objective,
     solverEngine,
-    status: verified.feasible ? "Optimal" : "Infeasible",
+    solvedObjective,
+    convergenceResidual: input.objective === "risk_parity"
+      ? Math.max(...riskContributions.map((r) => Math.abs(r.percentageRiskContribution - 1 / eligibleMask.filter(Boolean).length)))
+      : undefined,
+    status: !verified.feasible ? "Error"
+      : input.objective === "risk_parity"
+        ? (Math.max(...riskContributions.map((r) => Math.abs(r.percentageRiskContribution - 1 / eligibleMask.filter(Boolean).length))) < 1e-5 ? "Converged" : "Nonconverged")
+        : input.objective === "equal_weight" ? "Feasible" : rawStatus === "Optimal" ? "Optimal" : "Feasible",
     feasible: verified.feasible,
     diagnostics,
     runtimeMs: Math.round((performance.now() - started) * 100) / 100,

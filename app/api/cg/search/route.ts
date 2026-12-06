@@ -1,3 +1,4 @@
+import { guardRequest } from "@/lib/security/request-guard";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { CoinGeckoApiError } from "@/lib/coingecko/client";
@@ -10,6 +11,8 @@ const QuerySchema = z.object({
 });
 
 export async function GET(req: NextRequest) {
+  const rejection = guardRequest(req);
+  if (rejection) return rejection;
   const parsed = QuerySchema.safeParse({
     query: req.nextUrl.searchParams.get("query") ?? "",
   });

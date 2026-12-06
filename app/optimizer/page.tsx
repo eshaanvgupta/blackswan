@@ -5,6 +5,8 @@ import { EChartBox } from "@/components/charts/EChartBox";
 import { usePortfolioData } from "@/components/hooks/usePortfolioData";
 import { TerminalShell } from "@/components/layout/TerminalShell";
 import { MetricCard } from "@/components/ui/MetricCard";
+import { CRISIS_PRESETS } from "@/lib/scenarios/crisis-engine";
+import type { OptimizationProblemInput } from "@/lib/optimization/optimizer";
 import { mean } from "@/lib/quantitative/math";
 import { alignAssetPriceSeries, computeArithmeticAndLogReturns } from "@/lib/quantitative/risk-engine";
 import { useWorkspaceStore } from "@/lib/store/workspace-store";
@@ -28,11 +30,15 @@ export default function PortfolioOptimizerPage() {
   const [txCostBps, setTxCostBps] = useState(25);
   const [useLiquidityCaps, setUseLiquidityCaps] = useState(false);
 
+  const [excludedAssets, setExcludedAssets] = useState<string[]>([]);
+  const [assetBounds, setAssetBounds] = useState<Record<string, { min: number; max: number }>>({});
+  const [robust, setRobust] = useState(false);
+  const [sensitivity, setSensitivity] = useState<{ name: string; result: OptimizationResult }[]>([]);
   const [isRunning, setIsRunning] = useState(false);
   const [result, setResult] = useState<OptimizationResult | null>(storedOpt);
   const [error, setError] = useState<string | null>(null);
 
-  const handleSolve = async () => {
+  const handleSolve = async (analyzeSensitivity = false) => {
     setError(null);
     const activeRows = valuation.rows.filter((r) => r.isPriced);
     if (activeRows.length < 2) {
@@ -40,6 +46,10 @@ export default function PortfolioOptimizerPage() {
       return;
     }
 
+    if (minWeight * activeRows.length > 1 + 1e-8 || maxWeight * activeRows.length < 1 - 1e-8) {
+      setError("Infeasible");
+      return;
+    }
     const aligned = alignAssetPriceSeries(
       seriesByAsset,
       activeRows.map((r) => r.assetId)
@@ -50,6 +60,10 @@ export default function PortfolioOptimizerPage() {
       return;
     }
 
+    if (aligned.assetIds.length !== activeRows.length || !valuation.valuationComplete) {
+      setError("Optimization requires complete valuation and history for every holding.");
+      return;
+    }
     const alignedRows = aligned.assetIds.map(
       (id) => activeRows.find((r) => r.assetId === id)!
     );
@@ -68,7 +82,8 @@ export default function PortfolioOptimizerPage() {
       maxTurnover: maxTurnover.trim() ? Number(maxTurnover) : null,
       useLiquidityCaps,
       maxPoolShare: 0.15,
-      excludedAssetIds: [],
+      excludedAssetIds: excludedAssets,
+      assetBounds,
       targetReturnAnnual: targetReturnPct / 100,
       riskAversion,
       cvarConfidence: 0.95,
@@ -77,12 +92,12 @@ export default function PortfolioOptimizerPage() {
 
     setIsRunning(true);
     try {
-      const optRes = await runOptimizationInWorker({
+      const problem: OptimizationProblemInput = {
         assetIds: alignedRows.map((r) => r.assetId),
         symbols: alignedRows.map((r) => r.symbol),
         assetClasses: alignedRows.map((r) => r.assetClass),
         currentWeights: currWeights,
-        portfolioValueUsd: valuation.totalPricedValueUsd,
+        portfolioValueUsd: valuation.investedValueUsd,
         meanReturnsDaily: meanDaily,
         covMatrixDaily: metrics?.covarianceMatrixDaily ?? [],
         returnsHistoryDaily: arithmetic,
@@ -91,8 +106,39 @@ export default function PortfolioOptimizerPage() {
         annualizationDays: metrics?.annualizationDays ?? 365,
         objective,
         constraints,
-      });
+      };
+      if (robust) {
+        problem.objective = "min_cvar";
+        problem.constraints = { ...constraints, cvarConfidence: 0.99 };
+        problem.returnsHistoryDaily = Object.values(CRISIS_PRESETS).map((scenario) =>
+          alignedRows.map((row) => {
+            switch (row.assetClass) {
+              case "stablecoin": return scenario.stablecoinDepegPct;
+              case "solana": return scenario.solanaBetaShockPct;
+              case "long_tail": return scenario.longTailShockPct;
+              case "tokenized": return scenario.tokenizedShockPct;
+              default: return scenario.marketShockPct;
+            }
+          }));
+      }
+      const optRes = await runOptimizationInWorker(problem);
+      if (robust) optRes.diagnostics.push("Minimax stress allocation across ten preset spot/depeg scenarios via 99% CVaR. These scenarios omit execution costs and borrowing.");
       setResult(optRes);
+      if (analyzeSensitivity) {
+        const variations: { name: string; problem: OptimizationProblemInput }[] = [
+          { name: "Return estimates ? 0.5", problem: { ...problem, meanReturnsDaily: meanDaily.map((v) => v * 0.5) } },
+          { name: "Covariance ? 1.5", problem: { ...problem, covMatrixDaily: problem.covMatrixDaily.map((row) => row.map((v) => v * 1.5)) } },
+          { name: "Concentration cap -10pp", problem: { ...problem, constraints: { ...problem.constraints, maxConcentration: Math.max(0, maxWeight - 0.1) } } },
+          { name: "Stablecoin minimum +10pp", problem: { ...problem, constraints: { ...problem.constraints, minStablecoinExposure: Math.min(1, minStable + 0.1) } } },
+          { name: "Turnover cap 25%", problem: { ...problem, constraints: { ...problem.constraints, maxTurnover: 0.25 } } },
+          { name: "Liquidity depth -50%", problem: { ...problem, dexLiquidityUsd: problem.dexLiquidityUsd.map((v) => v === null ? null : v * 0.5), constraints: { ...problem.constraints, useLiquidityCaps: true } } },
+        ];
+        const outcomes: { name: string; result: OptimizationResult }[] = [];
+        for (const variation of variations) {
+          outcomes.push({ name: variation.name, result: await runOptimizationInWorker({ ...variation.problem, computeFrontier: false }) });
+        }
+        setSensitivity(outcomes);
+      }
       await recordOptimizationRun(portfolio.id, optRes);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Optimization failed");
@@ -166,7 +212,7 @@ export default function PortfolioOptimizerPage() {
       description: `Mathematically optimized via ${result.solverEngine}.`,
       kind: "optimized_snapshot",
       capitalUsd: valuation.totalPricedValueUsd || portfolio.capitalUsd,
-      cashUsd: 0,
+      cashUsd: valuation.cashUsd,
       rebalancingMode: "constant_weight",
       positions: result.assetIds.map((id, i) => {
         const srcPos = portfolio.positions.find((p) => p.assetId === id);
@@ -178,7 +224,7 @@ export default function PortfolioOptimizerPage() {
           solanaMint: srcPos?.solanaMint,
           inputMode: "weight",
           quantity: 0,
-          targetWeight: result.optimalWeights[i] ?? 0,
+          targetWeight: (result.optimalWeights[i] ?? 0) * (valuation.investedValueUsd / valuation.totalPricedValueUsd),
           currentPrice: srcPos?.currentPrice ?? null,
           isPriced: true,
           assetClass: srcPos?.assetClass ?? "other",
@@ -195,6 +241,7 @@ export default function PortfolioOptimizerPage() {
       title="Portfolio Optimizer"
       subtitle="WebAssembly HiGHS LP/QP & Rust ERC constrained portfolio optimization"
     >
+      <p className="text-xs text-[#8792A5]">Optimization reallocates the invested sleeve. The existing cash reserve is preserved. Missing valuation or history prevents a solve.</p>
       <div className="grid lg:grid-cols-12 gap-4">
         {/* Constraints Panel */}
         <div className="lg:col-span-4 bs-panel p-4 space-y-3">
@@ -324,6 +371,30 @@ export default function PortfolioOptimizerPage() {
             <span>Enforce DEX pool liquidity caps (max 15% pool depth)</span>
           </label>
 
+          <label className="flex items-center gap-2 text-xs">
+            <input type="checkbox" checked={robust} onChange={(e) => setRobust(e.target.checked)} />
+            Minimize worst stress loss across ten scenarios
+          </label>
+          <details className="text-xs">
+            <summary>Asset exclusions and individual bounds</summary>
+            {portfolio.positions.map((position) => (
+              <div key={position.id} className="flex items-center gap-2 py-1">
+                <label><input type="checkbox" checked={excludedAssets.includes(position.assetId)}
+                  onChange={(e) => setExcludedAssets((ids) => e.target.checked ? [...ids, position.assetId] : ids.filter((id) => id !== position.assetId))} /> Exclude {position.symbol}</label>
+                <input aria-label={position.symbol + " minimum weight"} type="number" min="0" max="1" step="0.01" className="bs-input w-20"
+                  value={assetBounds[position.assetId]?.min ?? minWeight}
+                  onChange={(e) => setAssetBounds({ ...assetBounds, [position.assetId]: { min: Number(e.target.value), max: assetBounds[position.assetId]?.max ?? maxWeight } })} />
+                <input aria-label={position.symbol + " maximum weight"} type="number" min="0" max="1" step="0.01" className="bs-input w-20"
+                  value={assetBounds[position.assetId]?.max ?? maxWeight}
+                  onChange={(e) => setAssetBounds({ ...assetBounds, [position.assetId]: { min: assetBounds[position.assetId]?.min ?? minWeight, max: Number(e.target.value) } })} />
+              </div>
+            ))}
+          </details>
+          <button className="bs-btn-ghost w-full" disabled={isRunning || isLoadingHistory} onClick={() => void handleSolve(true)}>
+            Run six sensitivity checks
+          </button>
+          {sensitivity.length > 0 && <table className="text-xs w-full"><thead><tr><th>Changed assumption</th><th>Status</th><th>Volatility</th></tr></thead>
+            <tbody>{sensitivity.map((row) => <tr key={row.name}><td>{row.name}</td><td>{row.result.status}</td><td>{row.result.feasible ? (row.result.expectedVolatilityAnnual * 100).toFixed(2) + "%" : "Unavailable"}</td></tr>)}</tbody></table>}
           <button
             type="button"
             disabled={isRunning || isLoadingHistory}
