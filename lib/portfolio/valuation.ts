@@ -125,25 +125,59 @@ export function sanitizeCsvImportString(val: string): string {
   return trimmed;
 }
 
+function parseCsvRows(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = "";
+  let quoted = false;
+  let closedQuote = false;
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]!;
+    if (quoted) {
+      if (char === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (char === '"') { quoted = false; closedQuote = true; }
+      else cell += char;
+      continue;
+    }
+    if (closedQuote && ![",", "\n", "\r", " ", "\t"].includes(char)) {
+      throw new Error("Invalid CSV text after closing quote.");
+    }
+    if (char === '"') {
+      if (cell.trim()) throw new Error("Invalid CSV quote placement.");
+      quoted = true;
+    } else if (char === ",") {
+      row.push(cell.trim()); cell = ""; closedQuote = false;
+    } else if (char === "\n" || char === "\r") {
+      if (char === "\r" && text[i + 1] === "\n") i++;
+      row.push(cell.trim()); cell = ""; closedQuote = false;
+      if (row.some(Boolean)) rows.push(row);
+      row = [];
+      if (rows.length > 101) throw new Error("CSV exceeds the 100-position limit.");
+    } else if (!closedQuote) cell += char;
+  }
+  if (quoted) throw new Error("Unclosed quoted CSV field.");
+  row.push(cell.trim());
+  if (row.some(Boolean)) rows.push(row);
+  return rows;
+}
+
 export function parsePortfolioCsvImport(csvText: string): {
   positions: PortfolioPosition[];
   errors: string[];
 } {
-  const lines = csvText
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
+  let lines: string[][];
+  try { lines = parseCsvRows(csvText); }
+  catch (error) { return { positions: [], errors: [error instanceof Error ? error.message : "Invalid CSV"] }; }
 
-  if (lines.length < 2 || lines.length > 200) {
+  if (lines.length < 2 || lines.length > 101) {
     return {
       positions: [],
-      errors: ["CSV must include a header row and 1 to 199 asset rows."],
+      errors: ["CSV must include a header row and 1 to 100 asset rows."],
     };
   }
 
   const header = lines[0]!
-    .split(",")
-    .map((h) => h.trim().toLowerCase().replace(/^"|"$/g, ""));
+    .map((h) => h.trim().replace(/^\uFEFF/, "").toLowerCase());
 
   const idxAsset = header.findIndex((h) => h === "assetid" || h === "asset_id" || h === "id");
   const idxSymbol = header.findIndex((h) => h === "symbol");
@@ -164,15 +198,26 @@ export function parsePortfolioCsvImport(csvText: string): {
   const errors: string[] = [];
 
   for (let i = 1; i < lines.length; i++) {
-    const cols = lines[i]!.split(",").map((c) => c.trim().replace(/^"|"$/g, ""));
+    const cols = lines[i]!;
+    if (cols.length !== header.length) {
+      errors.push(`Row ${i + 1}: expected ${header.length} columns, received ${cols.length}.`);
+      continue;
+    }
     const assetId = sanitizeCsvImportString(cols[idxAsset] ?? "").toLowerCase();
     if (!/^[a-z0-9:-]+$/.test(assetId)) {
       errors.push(`Row ${i + 1}: invalid assetId "${cols[idxAsset] ?? ""}"`);
       continue;
     }
 
-    const qty = idxQty >= 0 ? Number(cols[idxQty] ?? 0) : 0;
-    const weight = idxWeight >= 0 ? Number(cols[idxWeight] ?? 0) : 0;
+    const rawQty = idxQty >= 0 ? cols[idxQty] ?? "" : "";
+    const rawWeight = idxWeight >= 0 ? cols[idxWeight] ?? "" : "";
+    const qty = rawQty ? Number(rawQty) : 0;
+    const weight = rawWeight ? Number(rawWeight) : 0;
+    if ((rawQty && (!Number.isFinite(qty) || qty < 0 || qty > 1e12)) ||
+        (rawWeight && (!Number.isFinite(weight) || weight < 0 || weight > 100))) {
+      errors.push(`Row ${i + 1}: invalid quantity/weight`);
+      continue;
+    }
     const useWeight = idxWeight >= 0 && (!Number.isFinite(qty) || qty <= 0) && Number.isFinite(weight) && weight > 0;
     if (!useWeight && (!Number.isFinite(qty) || qty < 0)) {
       errors.push(`Row ${i + 1}: invalid quantity/weight`);
@@ -181,9 +226,11 @@ export function parsePortfolioCsvImport(csvText: string): {
 
     const rawClass = (idxClass >= 0 ? cols[idxClass] : "other") as PortfolioPosition["assetClass"];
     const validClasses = new Set(["major", "solana", "stablecoin", "long_tail", "tokenized", "other"]);
-    const assetClass = validClasses.has(rawClass) ? rawClass : "other";
+    if (!validClasses.has(rawClass)) { errors.push(`Row ${i + 1}: invalid asset class.`); continue; }
+    const assetClass = rawClass;
 
     const acq = idxAcq >= 0 && cols[idxAcq] ? Number(cols[idxAcq]) : null;
+    if (acq !== null && (!Number.isFinite(acq) || acq < 0)) { errors.push(`Row ${i + 1}: invalid acquisition price.`); continue; }
 
     positions.push({
       id: `imp-${i}-${assetId}`,

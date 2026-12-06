@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { CRISIS_PRESETS, runCrisisSimulation } from "@/lib/scenarios/crisis-engine";
-import { valuatePortfolio } from "@/lib/portfolio/valuation";
+import { parsePortfolioCsvImport, valuatePortfolio } from "@/lib/portfolio/valuation";
+import { PortfolioSchema } from "@/lib/validation/schemas";
 import { rebalancePortfolio } from "@/lib/portfolio/rebalancing";
 import { computeQuantitativeMetrics, alignAssetPriceSeries } from "@/lib/quantitative/risk-engine";
 import { matchesRiskProofMemo } from "@/lib/solana/proof-schema";
 import { runMonteCarloSimulation } from "@/lib/monte-carlo/engine";
+import { runStrategyBacktest } from "@/lib/backtesting/engine";
+import { buildPoolDependencyNetwork } from "@/lib/liquidity/contagion-network";
 import { computeEffectiveBounds, runPortfolioOptimization, verifyOptimizationSolution } from "@/lib/optimization/optimizer";
-import type { Portfolio, MonteCarloConfig, OptimizationObjective } from "@/lib/types";
+import type { Portfolio, MonteCarloConfig, OptimizationObjective, BacktestConfig, DexPoolInfo, BacktestStrategyId } from "@/lib/types";
 
 function portfolio(cash = 0): Portfolio {
   return {
@@ -65,6 +68,25 @@ describe("Accounting and coverage regressions", () => {
     expect(result.excludedExposureUsd).toBe(90);
     expect(result.analyticalCoverageComplete).toBe(false);
     expect(result.varMetrics).toEqual([]);
+  });
+});
+
+describe("Strict portfolio imports", () => {
+  it("rejects overfunded cash, negative prices and unknown fields", () => {
+    expect(PortfolioSchema.safeParse({ ...portfolio(), cashUsd: 101 }).success).toBe(false);
+    expect(PortfolioSchema.safeParse({ ...portfolio(), positions: [{ ...portfolio().positions[0], currentPrice: -1 }] }).success).toBe(false);
+    expect(PortfolioSchema.safeParse({ ...portfolio(), extraField: "unexpected" }).success).toBe(false);
+  });
+  it("parses quoted commas and rejects malformed CSV rows as a whole", () => {
+    const csv = 'assetId,symbol,name,quantity,assetClass\nbitcoin,BTC,"Bitcoin, wrapped",2,major';
+    const parsed = parsePortfolioCsvImport(csv);
+    expect(parsed.errors).toEqual([]);
+    expect(parsed.positions[0]?.name).toBe("Bitcoin, wrapped");
+    const invalid = parsePortfolioCsvImport(csv + '\nsolana,SOL,Solana,3,not_an_asset_class');
+    expect(invalid.errors.length).toBeGreaterThan(0);
+    expect(parsePortfolioCsvImport('assetId,quantity\nbitcoin,"2').errors).toContain("Unclosed quoted CSV field.");
+    expect(parsePortfolioCsvImport('assetId,quantity\nbitcoin,"2"junk').errors)
+      .toContain("Invalid CSV text after closing quote.");
   });
 });
 
@@ -145,4 +167,79 @@ describe("Every optimization method respects its solved constraints", () => {
       }
     });
   }
+});
+
+describe("Backtest execution and look-ahead", () => {
+  const strategies: BacktestStrategyId[] = ["buy_and_hold", "equal_weight_rebalance", "ma_crossover", "momentum",
+    "mean_reversion", "volatility_targeting", "risk_budget", "drawdown_defensive"];
+  const config: BacktestConfig = {
+    strategy: "buy_and_hold", startingCapitalUsd: 100_000, feeBps: 0, slippageBps: 0,
+    executionDelayDays: 0, rebalanceEveryDays: 2, shortMaWindow: 3, longMaWindow: 5,
+    lookbackWindow: 5, targetVolAnnual: 0.35, drawdownTriggerPct: 0.2,
+    maxPositionWeight: 1, liquidityParticipationCap: 0.25,
+    walkForwardEnabled: false, walkForwardInSampleDays: 10,
+  };
+  const days = Array.from({ length: 25 }, (_, i) => Date.UTC(2026, 0, 1 + i));
+  const series = (shock = false) => Object.fromEntries(["a", "b"].map((id, j) => [id,
+    days.map((timestamp, i) => ({ timestamp, price: 100 + i * (j ? 0.4 : 0.7) + (shock && i === 24 ? 500 : 0) }))]));
+  for (const strategy of strategies) {
+    it(`${strategy} does not change any earlier equity or trade when the final bar changes`, () => {
+      const input = { config: { ...config, strategy }, assetIds: ["a", "b"], symbols: ["A", "B"], initialWeights: [0.5, 0.5] };
+      const base = runStrategyBacktest({ ...input, seriesByAsset: series() });
+      const shocked = runStrategyBacktest({ ...input, seriesByAsset: series(true) });
+      expect(shocked.equityCurve.slice(0, -1)).toEqual(base.equityCurve.slice(0, -1));
+      expect(shocked.trades.filter((trade) => trade.timestamp < days[24]!))
+        .toEqual(base.trades.filter((trade) => trade.timestamp < days[24]!));
+      expect(base.finalEquityUsd).toBeCloseTo(base.equityCurve.at(-1)!.equity, 8);
+      expect(base.totalTransactionCostUsd).toBeCloseTo(base.trades.reduce((sum, trade) => sum + trade.feeUsd + trade.slippageUsd, 0), 8);
+    });
+  }
+
+  it("shares one observed pool capacity across both held tokens and blocks zero-volume pools", () => {
+    const pool: DexPoolInfo = {
+      address: "shared-pool", network: "solana", dexId: "test", poolType: "constant_product", name: "A/B",
+      baseTokenAddress: "a", baseTokenSymbol: "A", quoteTokenAddress: "b", quoteTokenSymbol: "B",
+      baseTokenPriceUsd: 100, quoteTokenPriceUsd: 100, reserveInUsd: 100_000,
+      volume24hUsd: 10_000, volume1hUsd: null, priceChange24hPct: null,
+      feeRateBps: 0, poolCreatedAt: null,
+      attribution: { assetId: "shared-pool", source: "coingecko_pro", retrievedAt: Date.now(),
+        observationAt: Date.now(), currency: "usd", freshness: "live" },
+    };
+    const input = {
+      config, seriesByAsset: series(), assetIds: ["a", "b"], symbols: ["A", "B"], initialWeights: [0.5, 0.5],
+      dailyLiquidityUsdByAsset: { a: 10_000, b: 10_000 }, poolsByAssetId: { a: [pool], b: [pool] },
+    };
+    const limited = runStrategyBacktest(input);
+    expect(limited.totalTurnoverUsd).toBeCloseTo(2_500, 8);
+    expect(limited.trades.every((trade) => trade.timestamp === days[1])).toBe(true);
+    const blocked = runStrategyBacktest({ ...input, poolsByAssetId: { a: [{ ...pool, volume24hUsd: 0 }], b: [{ ...pool, volume24hUsd: 0 }] } });
+    expect(blocked.totalTurnoverUsd).toBe(0);
+    expect(blocked.finalEquityUsd).toBe(100_000);
+  });
+});
+
+describe("Observed pool dependencies", () => {
+  it("counts a shared pool once and exposes held Solana value without indexed pools", () => {
+    const p = portfolio();
+    p.positions = [
+      { ...p.positions[0]!, quantity: 40, solanaMint: "mint-a" },
+      { ...p.positions[0]!, id: "b", assetId: "b", symbol: "B", quantity: 35, solanaMint: "mint-b" },
+      { ...p.positions[0]!, id: "c", assetId: "c", symbol: "C", quantity: 25, solanaMint: "mint-c" },
+    ];
+    const pool: DexPoolInfo = {
+      address: "shared", network: "solana", dexId: "raydium", poolType: "constant_product",
+      name: "A/B", baseTokenAddress: "mint-a", baseTokenSymbol: "A",
+      quoteTokenAddress: "mint-b", quoteTokenSymbol: "B", baseTokenPriceUsd: 1,
+      quoteTokenPriceUsd: 1, reserveInUsd: 1000, volume24hUsd: 100,
+      volume1hUsd: null, priceChange24hPct: null, feeRateBps: 25, poolCreatedAt: null,
+      attribution: { assetId: "shared", source: "coingecko_pro", retrievedAt: Date.now(),
+        observationAt: Date.now(), currency: "usd", freshness: "live" },
+    };
+    const graph = buildPoolDependencyNetwork(valuatePortfolio(p), p.positions, { a: [pool], b: [pool] });
+    expect(graph.poolNodes).toHaveLength(1);
+    expect(graph.edges).toHaveLength(2);
+    expect(graph.sharedPools[0]?.dependentExposureUsd).toBe(75);
+    expect(graph.coveredSolanaValueUsd).toBe(75);
+    expect(graph.uncoveredSolanaValueUsd).toBe(25);
+  });
 });

@@ -104,6 +104,46 @@ describe("Integration: CoinGecko Client, Security Allowlists & Token Security", 
     expect(calls).toBe(1);
   });
 
+  it("forces a fresh upstream observation when a user refreshes history", async () => {
+    let calls = 0;
+    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ price: ++calls }), { status: 200 })) as typeof fetch;
+    const schema = z.object({ price: z.number() });
+    const first = await coinGeckoClient.request({ path: "/manual-refresh-check", schema, ttlMs: 60_000 });
+    const cached = await coinGeckoClient.request({ path: "/manual-refresh-check", schema, ttlMs: 60_000 });
+    const refreshed = await coinGeckoClient.request({ path: "/manual-refresh-check", schema, ttlMs: 60_000, forceRefresh: true });
+    expect(first.data.price).toBe(1);
+    expect(cached.freshness).toBe("cached");
+    expect(refreshed.freshness).toBe("live");
+    expect(refreshed.data.price).toBe(2);
+    expect(calls).toBe(2);
+  });
+
+  it("enforces the full request window and labels budget fallback as stale", async () => {
+    const later = Date.now() + 61_000;
+    vi.useFakeTimers();
+    vi.setSystemTime(later);
+    process.env.COINGECKO_RPM = "1";
+    delete process.env.COINGECKO_API_KEY;
+    try {
+      let calls = 0;
+      globalThis.fetch = vi.fn(async () => {
+        calls++;
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }) as typeof fetch;
+      const schema = z.object({ ok: z.boolean() });
+      const first = await coinGeckoClient.request({ path: "/budget-a", schema, ttlMs: 1 });
+      expect(first.freshness).toBe("live");
+      vi.advanceTimersByTime(2);
+      const stale = await coinGeckoClient.request({ path: "/budget-a", schema, ttlMs: 1 });
+      expect(stale.freshness).toBe("stale");
+      await expect(coinGeckoClient.request({ path: "/budget-b", schema, ttlMs: 1 }))
+        .rejects.toMatchObject({ kind: "rate_limited", statusCode: 429 });
+      expect(calls).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("rejects non-allowlisted or insecure Solana RPC URLs (SSRF prevention)", () => {
     process.env.SOLANA_RPC_URL = "http://169.254.169.254/latest/meta-data";
     expect(() => resolveSolanaRpcUrl("mainnet-beta")).toThrow(/Insecure Solana RPC protocol/);

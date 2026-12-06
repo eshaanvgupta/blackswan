@@ -27,12 +27,12 @@ export async function fetchMintMarket(mint: string, signal?: AbortSignal): Promi
   };
 }
 
-export async function fetchMintHistory(mint: string, days: number, signal?: AbortSignal) {
+export async function fetchMintHistory(mint: string, days: number, signal?: AbortSignal, forceRefresh = false) {
   const { pools } = await fetchSolanaPoolsForToken(mint, signal);
   const pool = pools.filter((p) => p.baseTokenAddress === mint || p.quoteTokenAddress === mint)
     .sort((a, b) => (b.reserveInUsd ?? 0) - (a.reserveInUsd ?? 0))[0];
   if (!pool) throw new Error("No indexed pool provides price history for this mint.");
-  const history = await fetchSolanaPoolOhlcv(pool.address, "day", signal, mint, Math.min(days + 1, 1000));
+  const history = await fetchSolanaPoolOhlcv(pool.address, "day", signal, mint, Math.min(days + 1, 1000), forceRefresh);
   return {
     points: history.candles.filter((p) => p.timestamp >= Date.now() - days * 86400000)
       .map((p) => ({ timestamp: p.timestamp, price: p.close, volume: p.volume })),

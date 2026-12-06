@@ -135,4 +135,65 @@ test.describe("BLACKSWAN Full Application End-to-End Suite", () => {
     await page.getByRole("button", { name: "Open navigation menu" }).click();
     await expect(page.getByRole("link", { name: "Black Swan Simulator" })).toBeVisible();
   });
+
+  test("round trips a validated portfolio export and rejects malformed portfolio and workspace imports", async ({ page }) => {
+    await page.goto("/portfolio");
+    await expect(page.getByRole("heading", { name: "Portfolio Command Center" })).toBeVisible();
+    const before = await page.locator('button[title="Duplicate portfolio"]').count();
+    const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Export JSON" }).click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toMatch(/\.json$/);
+    const filePath = await download.path();
+    expect(filePath).not.toBeNull();
+    const portfolioUpload = page.locator('input[type="file"][accept=".csv,.json"]');
+    await portfolioUpload.setInputFiles({
+      name: download.suggestedFilename(), mimeType: "application/json", buffer: fs.readFileSync(filePath!),
+    });
+    await expect(page.locator('button[title="Duplicate portfolio"]')).toHaveCount(before + 1);
+    await portfolioUpload.setInputFiles({ name: "invalid.json", mimeType: "application/json", buffer: Buffer.from('{"positions":[]}') });
+    await expect(page.getByRole("alert").filter({ hasText: /./ }).first()).toBeVisible();
+    await expect(page.locator('button[title="Duplicate portfolio"]')).toHaveCount(before + 1);
+
+    await page.goto("/methodology");
+    const workspaceDownloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Export Workspace" }).click();
+    const workspaceDownload = await workspaceDownloadPromise;
+    expect(workspaceDownload.suggestedFilename()).toMatch(/\.json$/);
+    await page.locator('input[type="file"][accept=".json"]').setInputFiles({
+      name: "invalid-workspace.json", mimeType: "application/json", buffer: Buffer.from('{"version":1,"portfolios":[]}'),
+    });
+    await expect(page.getByRole("alert").filter({ hasText: /./ }).first()).toBeVisible();
+  });
+
+  test("shows history provenance, refreshes risk data, and persists a dated treasury event", async ({ page }) => {
+    await page.goto("/risk");
+    await expect(page.getByRole("heading", { name: "Quantitative Risk Laboratory" })).toBeVisible();
+    await expect(page.getByText(/BTC: coingecko_/)).toBeVisible({ timeout: 25_000 });
+    await page.getByRole("button", { name: "180D Window" }).click();
+    await expect(page.getByText(/BTC: coingecko_/)).toBeVisible({ timeout: 25_000 });
+    await page.getByRole("button", { name: "Refresh data" }).click();
+    await expect(page.getByText(/last observation/i).first()).toBeVisible({ timeout: 25_000 });
+
+    await page.goto("/treasury");
+    await page.getByLabel("First due date").fill("2030-01-15");
+    await page.getByLabel("Cash flow recurrence").selectOption("once");
+    await page.getByLabel("Cash flow direction").selectOption("funding");
+    await page.getByPlaceholder("Liability description...").fill("E2E grant funding");
+    await page.getByPlaceholder("Monthly USD").fill("5000");
+    await page.getByRole("button", { name: "Add" }).click();
+    await expect(page.getByText("E2E grant funding")).toBeVisible();
+    await page.reload();
+    await expect(page.getByText("E2E grant funding")).toBeVisible({ timeout: 10_000 });
+  });
+
+  test("retrieves a read-only venue quote with actual route attribution", async ({ page }) => {
+    await page.goto("/liquidity");
+    await expect(page.getByRole("heading", { name: "Observed Read-Only Swap Quote" })).toBeVisible({ timeout: 20_000 });
+    await page.getByLabel("Quote output mint override").fill("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
+    await page.getByLabel("Quote route venue").selectOption("raydium");
+    await page.getByRole("button", { name: "Get read-only quote" }).click();
+    await expect(page.getByText(/jupiter_metis_v1_quote/)).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText(/Route: Raydium/)).toBeVisible();
+  });
 });

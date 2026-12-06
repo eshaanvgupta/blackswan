@@ -13,6 +13,7 @@ import type { BacktestConfig, BacktestResult, BacktestStrategyId } from "@/lib/t
 export default function StrategyBacktesterPage() {
   const { portfolio, valuation, seriesByAsset } = usePortfolioData(180);
   const preferences = useWorkspaceStore((s) => s.preferences);
+  const poolsByAssetId = useWorkspaceStore((s) => s.poolsByAssetId);
   const recordBacktestRun = useWorkspaceStore((s) => s.recordBacktestRun);
 
   const [config, setConfig] = useState<BacktestConfig>({
@@ -57,8 +58,11 @@ export default function StrategyBacktesterPage() {
         assetIds: activeRows.map((r) => r.assetId),
         symbols: activeRows.map((r) => r.symbol),
         initialWeights: activeRows.map((r) => r.weight),
-        dailyLiquidityUsdByAsset: Object.fromEntries(activeRows.filter((r) => r.dexLiquidityUsd)
-          .map((r) => [r.assetId, r.dexLiquidityUsd!])),
+        dailyLiquidityUsdByAsset: Object.fromEntries(activeRows.filter((r) =>
+          (poolsByAssetId[r.assetId] ?? []).some((pool) => pool.volume24hUsd !== null))
+          .map((r) => [r.assetId, (poolsByAssetId[r.assetId] ?? [])
+            .reduce((sum, pool) => sum + Math.max(0, pool.volume24hUsd ?? 0), 0)])),
+        poolsByAssetId,
       });
       const res = run(config.strategy);
       if (compareAll) {
@@ -134,7 +138,7 @@ export default function StrategyBacktesterPage() {
         <label>Start date <input aria-label="Backtest start date" className="bs-input" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} /></label>
         <label>End date <input aria-label="Backtest end date" className="bs-input" type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} /></label>
         <button className="bs-btn-ghost" onClick={() => void handleRun(true)}>Compare eight strategies</button>
-        <span>Pool TVL is a rough daily participation ceiling when available. Missing depth leaves a strategy unbounded.</span>
+        <span>Current indexed pool TVL and 24h volume cap each simulated day. Shared pools have one combined capacity. This is a snapshot proxy, not historical depth; assets without pool data remain unconstrained.</span>
       </div>
       {comparisons.length > 0 && <table className="bs-panel w-full text-xs"><thead><tr><th>Strategy</th><th>Net return</th><th>Max drawdown</th><th>Trades</th></tr></thead>
         <tbody>{comparisons.map(({ strategy, result }) => <tr key={strategy}><td>{strategy.replace(/_/g, " ")}</td><td>{(result.netTotalReturn * 100).toFixed(2)}%</td><td>{(result.maxDrawdown * 100).toFixed(2)}%</td><td>{result.tradeCount}</td></tr>)}</tbody></table>}
@@ -178,6 +182,15 @@ export default function StrategyBacktesterPage() {
                 min={1}
                 value={config.rebalanceEveryDays}
                 onChange={(e) => setConfig({ ...config, rebalanceEveryDays: Math.max(1, Number(e.target.value) || 1) })}
+                className="bs-input w-full font-mono-num"
+              />
+            </div>
+            <div>
+              <label className="text-[10px] text-[#8792A5]">Pool participation (%)</label>
+              <input
+                type="number" min={0} max={100} step={1}
+                value={Math.round(config.liquidityParticipationCap * 100)}
+                onChange={(e) => setConfig({ ...config, liquidityParticipationCap: Math.max(0, Math.min(1, Number(e.target.value) / 100)) })}
                 className="bs-input w-full font-mono-num"
               />
             </div>

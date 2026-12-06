@@ -288,7 +288,8 @@ export async function fetchAssetMarketChart(
   id: string,
   days: number,
   vsCurrency = "usd",
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  forceRefresh = false
 ): Promise<{ points: PricePoint[]; attribution: DataAttribution; warning?: string }> {
   const res = await coinGeckoClient.request({
     path: `/coins/${encodeURIComponent(id)}/market_chart`,
@@ -300,6 +301,7 @@ export async function fetchAssetMarketChart(
     schema: MarketChartSchema,
     ttlMs: days <= 7 ? 120_000 : 900_000,
     signal,
+    forceRefresh,
     observationAtExtractor: (d) =>
       d.prices.length ? d.prices[d.prices.length - 1]![0] : null,
   });
@@ -599,7 +601,8 @@ export async function fetchSolanaPoolOhlcv(
   timeframe: "day" | "hour" | "minute" = "hour",
   signal?: AbortSignal,
   token: string = "base",
-  limit = 120
+  limit = 120,
+  forceRefresh = false
 ): Promise<{ candles: (OhlcPoint & { volume: number })[]; attribution: DataAttribution; warning?: string }> {
   if (!isValidSolanaAddress(poolAddress)) {
     throw new CoinGeckoApiError("Invalid Solana pool address", "validation_error", 400, "ohlcv");
@@ -616,6 +619,7 @@ export async function fetchSolanaPoolOhlcv(
     ttlMs: 60_000,
     useGeckoTerminal: useGt,
     signal,
+    forceRefresh,
   });
 
   const candles = res.data.data.attributes.ohlcv_list

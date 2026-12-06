@@ -18,6 +18,7 @@ const QuerySchema = z.object({
   from: z.coerce.number().int().min(1262304000).optional(),
   to: z.coerce.number().int().min(1262304000).optional(),
   vsCurrency: z.enum(["usd", "eur", "btc", "sol"]).optional().default("usd"),
+  refresh: z.enum(["1"]).optional(),
 });
 
 export async function GET(req: NextRequest) {
@@ -33,10 +34,11 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const { id, type, days, from, to, vsCurrency } = parsed.data;
+    const { id, type, days, from, to, vsCurrency, refresh } = parsed.data;
     if (id.startsWith("solana:")) {
       if (type !== "chart" || vsCurrency !== "usd") return NextResponse.json({ error: "Mint history supports daily USD charts." }, { status: 400 });
-      return NextResponse.json(await fetchMintHistory(id.slice(7), days, req.signal));
+      return NextResponse.json(await fetchMintHistory(id.slice(7), days, req.signal, refresh === "1"),
+        { headers: { "Cache-Control": "no-store" } });
     }
     if (type === "ohlc") {
       const result = await fetchAssetOhlc(id, days, vsCurrency, req.signal);
@@ -52,7 +54,7 @@ export async function GET(req: NextRequest) {
       const result = await fetchAssetMarketChartRange(id, from, to, vsCurrency, req.signal);
       return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });
     }
-    const result = await fetchAssetMarketChart(id, days, vsCurrency, req.signal);
+    const result = await fetchAssetMarketChart(id, days, vsCurrency, req.signal, refresh === "1");
     return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
     if (err instanceof CoinGeckoApiError) {

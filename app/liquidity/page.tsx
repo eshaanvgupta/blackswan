@@ -7,7 +7,7 @@ import { TerminalShell } from "@/components/layout/TerminalShell";
 import { FreshnessBadge, MetricCard } from "@/components/ui/MetricCard";
 import { analyzeLpPosition, analyzePoolLiquidity } from "@/lib/liquidity/liquidity-engine";
 import { useWorkspaceStore } from "@/lib/store/workspace-store";
-import type { DexPoolInfo, DexTrade } from "@/lib/types";
+import type { DexPoolInfo, DexTrade, QuoteVenue, ReadonlyQuote } from "@/lib/types";
 
 export default function LiquidityObservatoryPage() {
   const [subTab, setSubTab] = useState<"exit" | "lp">("exit");
@@ -16,6 +16,12 @@ export default function LiquidityObservatoryPage() {
   const [exitMode, setExitMode] = useState<"immediate" | "staged">("immediate");
   const [stagedDays, setStagedDays] = useState(5);
   const [liquidityShockPct, setLiquidityShockPct] = useState(0);
+  const [quoteAmount, setQuoteAmount] = useState("0.1");
+  const [quoteOutputOverride, setQuoteOutputOverride] = useState("");
+  const [quoteVenue, setQuoteVenue] = useState<QuoteVenue>("auto");
+  const [quoteResult, setQuoteResult] = useState<ReadonlyQuote | null>(null);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [quoteLoading, setQuoteLoading] = useState(false);
 
   // LP Position Intelligence controls
   const [lpDepositUsd, setLpDepositUsd] = useState(25_000);
@@ -43,6 +49,29 @@ export default function LiquidityObservatoryPage() {
   });
 
   const activePool = selectedPool ?? poolsQuery.data?.pools[0] ?? null;
+  const quoteInputMint = activePool && [activePool.baseTokenAddress, activePool.quoteTokenAddress].includes(mintInput.trim())
+    ? mintInput.trim() : activePool?.baseTokenAddress ?? "";
+  const quoteOutputMint = activePool?.baseTokenAddress === quoteInputMint
+    ? activePool?.quoteTokenAddress ?? "" : activePool?.baseTokenAddress ?? "";
+  const quoteTargetMint = quoteOutputOverride.trim() || quoteOutputMint;
+  const handleFetchQuote = async () => {
+    if (!activePool) return;
+    setQuoteLoading(true);
+    setQuoteError(null);
+    setQuoteResult(null);
+    try {
+      const params = new URLSearchParams({ inputMint: quoteInputMint, outputMint: quoteTargetMint,
+        amount: quoteAmount.trim(), venue: quoteVenue });
+      const response = await fetch(`/api/solana/quote?${params.toString()}`);
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || `Quote failed (${response.status})`);
+      setQuoteResult(body as ReadonlyQuote);
+    } catch (error) {
+      setQuoteError(error instanceof Error ? error.message : "Quote unavailable.");
+    } finally {
+      setQuoteLoading(false);
+    }
+  };
 
   const tradesQuery = useQuery({
     queryKey: ["liquidity-pool-trades", activePool?.address],
@@ -286,6 +315,40 @@ export default function LiquidityObservatoryPage() {
 
           {subTab === "exit" && liquidityAnalysis && (
             <>
+              <div className="bs-panel p-3 text-xs space-y-2">
+                <h2 className="font-display text-sm font-semibold">Observed Read-Only Swap Quote</h2>
+                <p className="text-[#8792A5]">Quote {quoteInputMint === activePool?.baseTokenAddress ? activePool?.baseTokenSymbol : activePool?.quoteTokenSymbol} into {quoteOutputOverride ? quoteTargetMint : quoteOutputMint === activePool?.baseTokenAddress ? activePool?.baseTokenSymbol : activePool?.quoteTokenSymbol}. Venue quotes may use another pool on the same DEX and do not execute a trade.</p>
+                <div className="flex flex-wrap gap-2 items-end">
+                  <label className="text-[#8792A5]">Input token quantity
+                    <input aria-label="Quote input token quantity" className="bs-input block w-36" value={quoteAmount}
+                      onChange={(event) => { setQuoteAmount(event.target.value); setQuoteResult(null); }} />
+                  </label>
+                  <label className="text-[#8792A5]">Output mint override
+                    <input aria-label="Quote output mint override" className="bs-input block w-72 font-mono-num" value={quoteOutputOverride}
+                      onChange={(event) => { setQuoteOutputOverride(event.target.value); setQuoteResult(null); }} placeholder="Selected pool counter-asset by default" />
+                  </label>
+                  <label className="text-[#8792A5]">Route venue
+                    <select aria-label="Quote route venue" className="bs-input block" value={quoteVenue}
+                      onChange={(event) => { setQuoteVenue(event.target.value as QuoteVenue); setQuoteResult(null); }}>
+                      <option value="auto">Jupiter best route</option>
+                      <option value="raydium">Raydium direct</option>
+                      <option value="orca">Orca direct</option>
+                      <option value="meteora">Meteora direct</option>
+                    </select>
+                  </label>
+                  <button type="button" disabled={quoteLoading} onClick={() => void handleFetchQuote()} className="bs-btn-gold text-xs">
+                    {quoteLoading ? "Requesting quote..." : "Get read-only quote"}
+                  </button>
+                </div>
+                {quoteError && <p role="alert" className="text-[#FF5263]">{quoteError}</p>}
+                {quoteResult && quoteResult.inputMint === quoteInputMint && quoteResult.outputMint === quoteTargetMint && <div className="bs-panel-2 p-2 space-y-1">
+                  <strong>{quoteResult.inputQuantity} input → {quoteResult.outputQuantity} output</strong>
+                  <div>Reported price impact: {quoteResult.priceImpactPct === null ? "Unavailable" : `${(quoteResult.priceImpactPct * 100).toFixed(3)}%`}</div>
+                  <div>Route: {quoteResult.route.map((step) => `${step.dex}${step.percent === null ? "" : ` ${step.percent}%`}`).join(" → ")}</div>
+                  <div className="text-[#8792A5]">{quoteResult.source} · {quoteResult.freshness} · {new Date(quoteResult.retrievedAt).toLocaleString()}</div>
+                  <p className="text-[#8792A5]">{quoteResult.disclosure}</p>
+                </div>}
+              </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <MetricCard
                   label="Effective Pool Depth"

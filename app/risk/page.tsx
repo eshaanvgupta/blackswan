@@ -5,10 +5,12 @@ import { EChartBox } from "@/components/charts/EChartBox";
 import { usePortfolioData } from "@/components/hooks/usePortfolioData";
 import { TerminalShell } from "@/components/layout/TerminalShell";
 import { MetricCard } from "@/components/ui/MetricCard";
+import { useWorkspaceStore } from "@/lib/store/workspace-store";
 
 export default function QuantitativeRiskLabPage() {
   const [historyDays, setHistoryDays] = useState<90 | 180 | 365>(90);
-  const { portfolio, valuation, metrics, isLoadingHistory } = usePortfolioData(historyDays);
+  const { portfolio, valuation, metrics, isLoadingHistory, refetchAll } = usePortfolioData(historyDays);
+  const historyAttributionByKey = useWorkspaceStore((s) => s.historyAttributionByKey);
 
   const corrHeatmapOption = useMemo(() => {
     if (!metrics || metrics.symbols.length === 0) return {};
@@ -156,6 +158,10 @@ export default function QuantitativeRiskLabPage() {
           </span>
         </div>
         <div className="flex gap-1.5">
+          <button type="button" disabled={isLoadingHistory} onClick={() => void refetchAll()}
+            className="px-2.5 py-1 rounded text-xs border border-[#28313E] text-[#38C7D9] cursor-pointer disabled:opacity-50">
+            {isLoadingHistory ? "Loading..." : "Refresh data"}
+          </button>
           {([90, 180, 365] as const).map((d) => (
             <button
               key={d}
@@ -172,6 +178,14 @@ export default function QuantitativeRiskLabPage() {
           ))}
         </div>
       </div>
+      <div className="text-[11px] text-[#8792A5] flex flex-wrap gap-x-4 gap-y-1">
+        {valuation.rows.filter((row) => row.isPriced && row.weight > 0).map((row) => {
+          const source = historyAttributionByKey[`${row.assetId}:${historyDays}`];
+          return <span key={row.positionId}>
+            {row.symbol}: {source ? `${source.source} · ${source.freshness} · fetched ${new Date(source.retrievedAt).toLocaleString()} · last observation ${source.observationAt ? new Date(source.observationAt).toLocaleString() : "unknown"}` : "history unavailable"}
+          </span>;
+        })}
+      </div>
 
       {metrics?.warnings.length ? (
         <div className="bs-panel p-3 text-xs text-[#D4AE63] border-[#D4AE63]/40">
@@ -185,13 +199,13 @@ export default function QuantitativeRiskLabPage() {
           label="Ann. Return"
           value={metrics && metrics.analyticalCoverageComplete !== false ? `${(metrics.annualizedReturn * 100).toFixed(2)}%` : "—"}
           tone={(metrics?.annualizedReturn ?? 0) >= 0 ? "positive" : "risk"}
-          tooltip="Compounded annualized return using 365 days/year."
+          tooltip={`Compounded annualized return using ${metrics?.annualizationDays ?? 365} observations/year.`}
         />
         <MetricCard
           label="Ann. Volatility"
           value={metrics && metrics.analyticalCoverageComplete !== false ? `${(metrics.annualizedVolatility * 100).toFixed(2)}%` : "—"}
           tone="gold"
-          tooltip="sqrt(w^T * Sigma * w) * sqrt(365)"
+          tooltip={`sqrt(w^T * Sigma * w) * sqrt(${metrics?.annualizationDays ?? 365})`}
         />
         <MetricCard
           label="Downside Dev."

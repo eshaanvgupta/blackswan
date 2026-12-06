@@ -127,9 +127,11 @@ interface WorkspaceState {
   marketAssets: MarketAsset[];
   livePricesById: Record<string, number>;
   liquidityById: Record<string, number>;
+  poolsByAssetId: Record<string, DexPoolInfo[]>;
   marketAttributionById: Record<string, DataAttribution>;
   assetHistories: Record<string, PricePoint[]>;
   historyRetrievedAt: Record<string, number>;
+  historyAttributionByKey: Record<string, DataAttribution>;
   latestWalletAnalysis: WalletAnalysisResult | null;
   latestQuantMetrics: QuantitativeMetrics | null;
   latestOptimization: OptimizationResult | null;
@@ -148,7 +150,7 @@ interface WorkspaceState {
   hydrateFromVault: () => Promise<void>;
   setMarketAssets: (assets: MarketAsset[]) => void;
   mergeLivePrices: (prices: Record<string, number>) => void;
-  setAssetHistory: (assetId: string, daysKey: number, points: PricePoint[]) => void;
+  setAssetHistory: (assetId: string, daysKey: number, points: PricePoint[], attribution?: DataAttribution) => void;
   setActivePortfolioId: (id: string) => void;
   upsertPortfolio: (p: Portfolio) => Promise<void>;
   deletePortfolio: (id: string) => Promise<void>;
@@ -179,9 +181,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   marketAssets: [],
   livePricesById: {},
   liquidityById: {},
+  poolsByAssetId: {},
   marketAttributionById: {},
   assetHistories: {},
   historyRetrievedAt: {},
+  historyAttributionByKey: {},
   latestWalletAnalysis: null,
   latestQuantMetrics: null,
   latestOptimization: null,
@@ -257,17 +261,19 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   setMarketAssets: (assets) => {
     const nextPrices = { ...get().livePricesById };
     const liquidityById = { ...get().liquidityById };
+    const poolsByAssetId = { ...get().poolsByAssetId };
     const marketAttributionById = { ...get().marketAttributionById };
     for (const a of assets) {
       marketAttributionById[a.id] = a.attribution;
       if (a.dexLiquidityUsd != null) liquidityById[a.id] = a.dexLiquidityUsd;
+      if (a.liquidityPools) poolsByAssetId[a.id] = a.liquidityPools;
       if (a.currentPrice !== null && Number.isFinite(a.currentPrice)) {
         nextPrices[a.id] = a.currentPrice;
       }
     }
     const previousPortfolios = get().portfolios;
     const portfolios = previousPortfolios.map((p) => rebalancePortfolio(p, nextPrices));
-    set({ marketAssets: assets, livePricesById: nextPrices, portfolios, liquidityById, marketAttributionById });
+    set({ marketAssets: assets, livePricesById: nextPrices, portfolios, liquidityById, poolsByAssetId, marketAttributionById });
     for (let i = 0; i < portfolios.length; i++) {
       if (portfolios[i] !== previousPortfolios[i]) void vaultDb.savePortfolio(portfolios[i]!);
     }
@@ -277,12 +283,16 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     set({ livePricesById: { ...get().livePricesById, ...prices } });
   },
 
-  setAssetHistory: (assetId, daysKey, points) => {
+  setAssetHistory: (assetId, daysKey, points, attribution) => {
+    const key = `${assetId}:${daysKey}`;
     set({
-      historyRetrievedAt: { ...get().historyRetrievedAt, [`${assetId}:${daysKey}`]: Date.now() },
+      historyRetrievedAt: { ...get().historyRetrievedAt, [key]: attribution?.retrievedAt ?? Date.now() },
+      historyAttributionByKey: attribution
+        ? { ...get().historyAttributionByKey, [key]: attribution }
+        : get().historyAttributionByKey,
       assetHistories: {
         ...get().assetHistories,
-        [`${assetId}:${daysKey}`]: points,
+        [key]: points,
       },
     });
   },
@@ -457,7 +467,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       backtestRuns: snap.backtestRuns,
       latestQuantMetrics: null, latestMonteCarlo: null, latestOptimization: null,
       latestWalletAnalysis: null, latestLiquidity: null, latestTokenSecurity: null,
-      assetHistories: {}, historyRetrievedAt: {}, livePricesById: {}, liquidityById: {}, marketAttributionById: {},
+      assetHistories: {}, historyRetrievedAt: {}, historyAttributionByKey: {}, livePricesById: {}, liquidityById: {}, poolsByAssetId: {}, marketAttributionById: {},
       reports: snap.reports,
       treasuryLiabilities: snap.treasuryLiabilities.length
         ? snap.treasuryLiabilities
@@ -489,6 +499,14 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       latestLiquidity: null,
       latestTokenSecurity: null,
       latestWalletAnalysis: null,
+      marketAssets: [],
+      livePricesById: {},
+      liquidityById: {},
+      poolsByAssetId: {},
+      marketAttributionById: {},
+      assetHistories: {},
+      historyRetrievedAt: {},
+      historyAttributionByKey: {},
     });
   },
 }));

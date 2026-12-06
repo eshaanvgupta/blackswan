@@ -148,16 +148,18 @@ class CoinGeckoServiceClient {
     if (this.activeCount >= this.maxConcurrent) {
       await new Promise<void>((resolve) => this.waitQueue.push(resolve));
     }
-    this.activeCount += 1;
-
-    // Sliding 60-second window enforcement (non-blocking fast pace for interactive UI)
+    // Enforce the full sliding window. A short sleep followed by an unconditional
+    // request can exceed the contracted upstream budget under portfolio batching.
     const now = Date.now();
     this.requestTimestamps = this.requestTimestamps.filter((t) => now - t < 60_000);
     if (this.requestTimestamps.length >= rpmLimit) {
-      const oldest = this.requestTimestamps[0]!;
-      const waitMs = Math.min(Math.max(oldest + 60_050 - now, 50), 1_500);
-      await new Promise((r) => setTimeout(r, waitMs));
+      this.stats.rateLimitHits += 1;
+      const next = this.waitQueue.shift();
+      if (next) next();
+      throw new CoinGeckoApiError("CoinGecko request budget reached. Retry after the current 60-second window.",
+        "rate_limited", 429, "client-budget");
     }
+    this.activeCount += 1;
     this.requestTimestamps.push(Date.now());
   }
 
@@ -234,6 +236,7 @@ class CoinGeckoServiceClient {
     useGeckoTerminal?: boolean;
     signal?: AbortSignal;
     observationAtExtractor?: (parsed: T) => number | null;
+    forceRefresh?: boolean;
   }): Promise<FetchResult<T>> {
     const cfg = resolveCoinGeckoConfig();
     const { url, headers, source } = this.buildUrlAndHeaders(
@@ -245,7 +248,7 @@ class CoinGeckoServiceClient {
     const now = Date.now();
 
     const cached = this.cache.get(cacheKey) as CacheEntry<T> | undefined;
-    if (cached && cached.expiresAt > now) {
+    if (cached && cached.expiresAt > now && !options.forceRefresh) {
       this.stats.cacheHits += 1;
       return {
         data: cached.data,
@@ -271,7 +274,19 @@ class CoinGeckoServiceClient {
           throw new CoinGeckoApiError("Request cancelled", "timeout", 499, options.path);
         }
 
-        await this.acquireSlot(cfg.rpmLimit);
+        try {
+          await this.acquireSlot(cfg.rpmLimit);
+        } catch (error) {
+          if (cached) {
+            this.stats.staleFallbacks += 1;
+            return {
+              data: cached.data, source: cached.source, freshness: "stale",
+              retrievedAt: cached.retrievedAt, observationAt: cached.observationAt,
+              warning: "Serving a stale observation while the CoinGecko request budget resets.",
+            };
+          }
+          throw error;
+        }
         try {
           const timeoutSignal = AbortSignal.timeout(12_000);
           const signal = options.signal
@@ -361,7 +376,7 @@ class CoinGeckoServiceClient {
           };
         } catch (err) {
           lastErr = err;
-          if (err instanceof CoinGeckoApiError && (err.kind === "entitlement_required" || err.kind === "validation_error")) {
+          if (err instanceof CoinGeckoApiError && (err.kind === "entitlement_required" || err.kind === "validation_error" || err.kind === "rate_limited")) {
             break;
           }
           if (err instanceof Error && err.name === "TimeoutError" && attempt < maxRetries) {

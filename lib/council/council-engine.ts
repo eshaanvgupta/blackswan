@@ -7,6 +7,7 @@ import type {
   QuantitativeMetrics,
   TokenSecurityReport,
 } from "@/lib/types";
+import type { PoolDependencyNetwork } from "@/lib/liquidity/contagion-network";
 
 export function generateCouncilFindings(inputs: {
   valuation: PortfolioValuation;
@@ -15,8 +16,9 @@ export function generateCouncilFindings(inputs: {
   monteCarlo: MonteCarloResult | null;
   optimization: OptimizationResult | null;
   tokenSecurity: TokenSecurityReport | null;
+  poolNetwork?: PoolDependencyNetwork;
 }): CouncilFinding[] {
-  const { valuation, metrics, liquidity, monteCarlo, optimization, tokenSecurity } = inputs;
+  const { valuation, metrics, liquidity, monteCarlo, optimization, tokenSecurity, poolNetwork } = inputs;
   const findings: CouncilFinding[] = [];
 
   // 1. SENTINEL — Market Risk
@@ -62,8 +64,10 @@ export function generateCouncilFindings(inputs: {
       specialist: "SENTINEL",
       title: "Market Risk Coverage Pending",
       severity: "info",
-      observedIssue: "Insufficient aligned historical observations to evaluate full covariance risk.",
-      numericalEvidence: `Total priced value: $${valuation.totalPricedValueUsd.toLocaleString("en-US", { maximumFractionDigits: 0 })} across ${valuation.rows.length} asset(s).`,
+      observedIssue: metrics?.analyticalCoverageComplete === false
+        ? "Historical coverage excludes part of the marked portfolio; whole-portfolio covariance risk cannot be inferred."
+        : "Insufficient aligned historical observations to evaluate full covariance risk.",
+      numericalEvidence: `Total priced value: $${valuation.totalPricedValueUsd.toLocaleString("en-US", { maximumFractionDigits: 0 })} across ${valuation.rows.length} asset(s). Covered weight ${((metrics?.coveredPortfolioWeight ?? 0) * 100).toFixed(1)}%; excluded $${(metrics?.excludedExposureUsd ?? 0).toLocaleString("en-US", { maximumFractionDigits: 0 })}.`,
       dataSource: "CoinGecko market data",
       assumptions: "Requires at least 5 aligned daily return observations.",
       limitations: "New or unpriced tokens cannot contribute to covariance risk without price history.",
@@ -83,10 +87,10 @@ export function generateCouncilFindings(inputs: {
         impactPct > 5
           ? `Immediate exit of $${liquidity.positionUsd.toLocaleString("en-US", { maximumFractionDigits: 0 })} faces ${impactPct.toFixed(2)}% modeled slippage against $${(liquidity.effectiveLiquidityUsd / 1e3).toFixed(1)}k effective depth.`
           : `Immediate exit slippage is ${impactPct.toFixed(2)}% under current observed pool depth.`,
-      numericalEvidence: `Exec Cost: $${liquidity.estimatedTotalExecutionCostUsd.toLocaleString("en-US", { maximumFractionDigits: 0 })} | Recoverable: $${liquidity.recoverableValueUsd.toLocaleString("en-US", { maximumFractionDigits: 0 })} | Days at 10% ADV: ${liquidity.daysToExitAtTenPctAdv?.toFixed(2) ?? "N/A"}`,
+      numericalEvidence: `Exec Cost: $${liquidity.estimatedTotalExecutionCostUsd.toLocaleString("en-US", { maximumFractionDigits: 0 })} | Recoverable: $${liquidity.recoverableValueUsd.toLocaleString("en-US", { maximumFractionDigits: 0 })} | Days at 10% ADV: ${liquidity.daysToExitAtTenPctAdv?.toFixed(2) ?? "N/A"} | Shared held pools: ${poolNetwork?.sharedPools.length ?? 0}`,
       dataSource: `Solana DEX pool ${liquidity.pool.address.slice(0, 8)}… (${liquidity.pool.attribution.source})`,
       assumptions: liquidity.assumptionsNote,
-      limitations: "Does not include cross-venue aggregator routing or private OTC depth.",
+      limitations: "TVL-based execution model is approximate; selected pool does not capture cross-venue routing or private OTC depth. Shared pool dependencies are structural, not an additive loss estimate.",
       suggestedAction: {
         label: "Simulate Liquidity Apocalypse",
         route: "/simulator",
@@ -102,11 +106,11 @@ export function generateCouncilFindings(inputs: {
       observedIssue:
         longTailPct > 25
           ? `${longTailPct.toFixed(1)}% of portfolio sits in long-tail assets exposed to thin DEX orderbooks.`
-          : `No specific Solana DEX pool selected yet; long-tail allocation is ${longTailPct.toFixed(1)}%.`,
-      numericalEvidence: `Solana exposure: ${(valuation.solanaExposure * 100).toFixed(1)}% | Long-tail: ${longTailPct.toFixed(1)}% | Unpriced assets: ${valuation.unpricedCount}`,
-      dataSource: "Portfolio holdings & verified Solana mint mappings",
+          : `${poolNetwork?.poolNodes.length ?? 0} indexed Solana pool dependencies observed; long-tail allocation is ${longTailPct.toFixed(1)}%.`,
+      numericalEvidence: `Solana exposure: ${(valuation.solanaExposure * 100).toFixed(1)}% | Long-tail: ${longTailPct.toFixed(1)}% | Shared held pools: ${poolNetwork?.sharedPools.length ?? 0} | Solana exposure without indexed pools: $${(poolNetwork?.uncoveredSolanaValueUsd ?? 0).toLocaleString("en-US", { maximumFractionDigits: 0 })}`,
+      dataSource: "Portfolio holdings, verified Solana mint mappings & CoinGecko indexed pool dependencies",
       assumptions: "Requires pool inspection in Liquidity Observatory for token-specific exit curves.",
-      limitations: "Aggregate market cap does not guarantee executable DEX liquidity.",
+      limitations: "Pool edges show observed dependencies; aggregate market cap and TVL do not guarantee executable exit liquidity.",
       suggestedAction: { label: "Open Liquidity Observatory", route: "/liquidity" },
     });
   }
@@ -158,8 +162,8 @@ export function generateCouncilFindings(inputs: {
       observedIssue:
         volDelta !== null && volDelta < -2
           ? `Constrained optimization reduces modeled annualized volatility by ${Math.abs(volDelta).toFixed(1)} percentage points at ${(optimization.turnover * 100).toFixed(1)}% turnover.`
-          : `Solver verified optimal feasible weights (max residual ${optimization.maxConstraintResidual.toExponential(1)}).`,
-      numericalEvidence: `Opt Vol: ${(optimization.expectedVolatilityAnnual * 100).toFixed(2)}% | Opt Ret: ${(optimization.expectedReturnAnnual * 100).toFixed(2)}% | Tx Cost Est: $${optimization.estimatedTransactionCostUsd.toLocaleString("en-US", { maximumFractionDigits: 0 })} | Engine: ${optimization.solverEngine}`,
+          : `Solver returned ${optimization.status.toLowerCase()} feasible weights (max residual ${optimization.maxConstraintResidual.toExponential(1)}).`,
+      numericalEvidence: `Opt Vol: ${(optimization.expectedVolatilityAnnual * 100).toFixed(2)}% | Opt Ret: ${(optimization.expectedReturnAnnual * 100).toFixed(2)}% | Tx Cost Est: $${optimization.estimatedTransactionCostUsd.toLocaleString("en-US", { maximumFractionDigits: 0 })} | Requested: ${optimization.objective} | Solved: ${optimization.solvedObjective ?? optimization.objective} | Engine: ${optimization.solverEngine}`,
       dataSource: `WebAssembly solver (${optimization.solverEngine}) on aligned empirical moments`,
       assumptions: "In-sample expected returns and covariance are subject to estimation error.",
       limitations: "Does not execute trades; re-test out-of-sample before rebalancing.",
@@ -224,6 +228,13 @@ export function generateCouncilFindings(inputs: {
   // 6. BLACKSWAN — Chief Risk Officer Synthesis
   const criticalCount = findings.filter((f) => f.severity === "critical").length;
   const elevatedCount = findings.filter((f) => f.severity === "elevated").length;
+  const evidenceGaps = [
+    (!metrics || metrics.analyticalCoverageComplete === false) && "whole-portfolio history",
+    !monteCarlo && "forward simulation",
+    !optimization && "verified optimization",
+    !tokenSecurity && "portfolio token-security scan",
+    valuation.solanaExposure > 0 && !poolNetwork?.poolNodes.length && "indexed Solana pool dependencies",
+  ].filter((gap): gap is string => Boolean(gap));
   findings.push({
     specialist: "BLACKSWAN",
     title: "Cross-Domain Compound Fragility Synthesis",
@@ -231,12 +242,11 @@ export function generateCouncilFindings(inputs: {
     observedIssue:
       criticalCount > 0
         ? `Identified ${criticalCount} critical and ${elevatedCount} elevated vulnerabilities where market volatility, concentration, or liquidity constraints could compound during systemic stress.`
-        : `Portfolio demonstrates moderate resilience across observed indicators (${elevatedCount} elevated flags); continue stress-testing tail correlation and depeg scenarios.`,
-    numericalEvidence: `Portfolio Value: $${valuation.totalPricedValueUsd.toLocaleString("en-US", { maximumFractionDigits: 0 })} | Stablecoin Share: ${(valuation.stablecoinExposure * 100).toFixed(1)}% | Long-Tail Share: ${(valuation.longTailExposure * 100).toFixed(1)}%`,
+        : `Observed specialists identified ${elevatedCount} elevated flags. Missing evidence prevents a resilience conclusion.`,
+    numericalEvidence: `Portfolio Value: $${valuation.totalPricedValueUsd.toLocaleString("en-US", { maximumFractionDigits: 0 })} | Stablecoin Share: ${(valuation.stablecoinExposure * 100).toFixed(1)}% | Long-Tail Share: ${(valuation.longTailExposure * 100).toFixed(1)}% | Shared held pools: ${poolNetwork?.sharedPools.length ?? 0}`,
     dataSource: "Integrated BLACKSWAN analytical pipeline (SENTINEL + ABYSS + ORACLE + ATLAS + WARDEN)",
     assumptions: "Synthesizes real portfolio metrics without synthetic projections.",
-    limitations:
-      "Deterministic diagnostic synthesis; does not replace independent auditing or custody risk management.",
+    limitations: `Deterministic diagnostic synthesis; does not replace independent auditing or custody risk management. Missing evidence: ${evidenceGaps.length ? evidenceGaps.join(", ") : "none of the tracked specialist inputs"}.`,
     suggestedAction: {
       label: "Execute BLACKSWAN PROTOCOL",
       route: "/simulator",

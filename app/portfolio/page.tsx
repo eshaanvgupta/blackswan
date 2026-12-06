@@ -9,6 +9,7 @@ import { MetricCard } from "@/components/ui/MetricCard";
 import { constantProductSwapCost } from "@/lib/liquidity/liquidity-engine";
 import { CRISIS_PRESETS, runCrisisSimulation } from "@/lib/scenarios/crisis-engine";
 import { parsePortfolioCsvImport, valuatePortfolio } from "@/lib/portfolio/valuation";
+import { PortfolioSchema } from "@/lib/validation/schemas";
 import { isValidSolanaAddress } from "@/lib/solana/decimals";
 import { KNOWN_SOLANA_MINTS } from "@/lib/solana/known-mints";
 import { useWorkspaceStore } from "@/lib/store/workspace-store";
@@ -175,18 +176,10 @@ function PortfolioCommandInner() {
     const text = await file.text();
     if (file.name.endsWith(".json")) {
       try {
-        const parsed = JSON.parse(text) as Partial<Portfolio>;
-        if (!Array.isArray(parsed.positions)) {
-          throw new Error("JSON must include a positions array.");
-        }
+        const parsed = PortfolioSchema.parse(JSON.parse(text));
         await upsertPortfolio({
+          ...parsed,
           id: `imp-json-${Date.now()}`,
-          name: parsed.name || file.name.replace(/\.json$/i, ""),
-          kind: "manual",
-          capitalUsd: Number(parsed.capitalUsd) || 100_000,
-          cashUsd: Number(parsed.cashUsd) || 0,
-          rebalancingMode: parsed.rebalancingMode || "fixed_holdings",
-          positions: parsed.positions,
           createdAt: Date.now(),
           updatedAt: Date.now(),
         });
@@ -195,8 +188,8 @@ function PortfolioCommandInner() {
       }
     } else {
       const res = parsePortfolioCsvImport(text);
-      if (res.errors.length > 0 && res.positions.length === 0) {
-        setImportError(res.errors.join(" "));
+      if (res.errors.length > 0 || res.positions.length === 0) {
+        setImportError(res.errors.join(" ") || "CSV contains no valid positions.");
         return;
       }
       await upsertPortfolio({
@@ -210,7 +203,6 @@ function PortfolioCommandInner() {
         createdAt: Date.now(),
         updatedAt: Date.now(),
       });
-      if (res.errors.length > 0) setImportError(`Partial warnings: ${res.errors.join("; ")}`);
     }
   };
 
@@ -501,7 +493,7 @@ function PortfolioCommandInner() {
               <span>Export JSON</span>
             </button>
           </div>
-          {importError && <div className="text-xs text-[#FF5263]">{importError}</div>}
+          {importError && <div role="alert" className="text-xs text-[#FF5263]">{importError}</div>}
         </div>
 
         {/* Active Portfolio Editor & Reconciled Holdings Table */}

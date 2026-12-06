@@ -1,4 +1,4 @@
-import type { BacktestConfig, BacktestResult, BacktestTrade, PricePoint } from "@/lib/types";
+import type { BacktestConfig, BacktestResult, BacktestTrade, DexPoolInfo, PricePoint } from "@/lib/types";
 import { alignAssetPriceSeries } from "@/lib/quantitative/risk-engine";
 import { mean, sampleStdDev } from "@/lib/quantitative/math";
 
@@ -175,6 +175,7 @@ export function runStrategyBacktest(options: {
   symbols: string[];
   initialWeights: number[];
   dailyLiquidityUsdByAsset?: Record<string, number>;
+  poolsByAssetId?: Record<string, DexPoolInfo[]>;
 }): BacktestResult {
   const { config } = options;
   const annualizationDays = config.annualizationDays ?? 365;
@@ -252,14 +253,37 @@ export function runStrategyBacktest(options: {
         deltaUsd: targetUsd - shares[i]! * pricesToday[i]!,
       }));
 
-      // Apply liquidity participation cap per trade if liquidity is supplied
+      // A pool shared by two held assets has one daily capacity, not two.
+      const participation = Math.max(0, Math.min(1, config.liquidityParticipationCap));
+      const poolRemaining = new Map<string, number>();
+      for (const assetId of aligned.assetIds) {
+        for (const pool of options.poolsByAssetId?.[assetId] ?? []) {
+          if (poolRemaining.has(pool.address)) continue;
+          const reserveCap = pool.reserveInUsd == null ? Infinity : Math.max(0, pool.reserveInUsd) * 0.5 * participation;
+          const volumeCap = pool.volume24hUsd == null ? Infinity : Math.max(0, pool.volume24hUsd) * participation;
+          const cap = Math.min(reserveCap, volumeCap);
+          poolRemaining.set(pool.address, Number.isFinite(cap) ? cap : 0);
+        }
+      }
+      const poolIdsFor = (idx: number) => [...new Set((options.poolsByAssetId?.[aligned.assetIds[idx]!] ?? []).map((p) => p.address))];
+      // Current pool TVL and 24h volume cap each bar. This is a disclosed snapshot constraint,
+      // not historical tick-level liquidity.
       const capOrder = (idx: number, deltaUsd: number): number => {
         const liq = options.dailyLiquidityUsdByAsset?.[aligned.assetIds[idx]!];
-        if (liq && liq > 0 && config.liquidityParticipationCap > 0) {
-          const maxNotional = liq * config.liquidityParticipationCap;
-          return Math.sign(deltaUsd) * Math.min(Math.abs(deltaUsd), maxNotional);
+        const dailyCap = liq === undefined ? Infinity : Math.max(0, liq) * participation;
+        const poolIds = poolIdsFor(idx);
+        const poolCap = poolIds.length ? poolIds.reduce((sum, id) => sum + (poolRemaining.get(id) ?? 0), 0) : Infinity;
+        return Math.sign(deltaUsd) * Math.min(Math.abs(deltaUsd), dailyCap, poolCap);
+      };
+      const consumePoolCapacity = (idx: number, notional: number) => {
+        let remaining = notional;
+        for (const id of poolIdsFor(idx)) {
+          if (remaining <= 0) break;
+          const available = poolRemaining.get(id) ?? 0;
+          const used = Math.min(available, remaining);
+          poolRemaining.set(id, available - used);
+          remaining -= used;
         }
-        return deltaUsd;
       };
 
       // Sells first
@@ -279,6 +303,7 @@ export function runStrategyBacktest(options: {
         cash += Math.max(0, cappedAbs - fee - slip);
         totalTurnoverUsd += cappedAbs;
         totalTxCostUsd += fee + slip;
+        consumePoolCapacity(ord.idx, cappedAbs);
         trades.push({
           timestamp: ts,
           assetId: aligned.assetIds[ord.idx]!,
@@ -310,6 +335,7 @@ export function runStrategyBacktest(options: {
         cash = Math.max(0, cash - notional - fee - slip);
         totalTurnoverUsd += notional;
         totalTxCostUsd += fee + slip;
+        consumePoolCapacity(ord.idx, notional);
         trades.push({
           timestamp: ts,
           assetId: aligned.assetIds[ord.idx]!,

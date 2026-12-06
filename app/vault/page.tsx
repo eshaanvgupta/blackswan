@@ -156,7 +156,7 @@ export default function RiskVaultPage() {
       signature: verifyTxSig.trim(),
       network: "devnet",
     });
-    if (verifyExpectedHash.trim()) qs.set("expectedSha256", verifyExpectedHash.trim());
+    qs.set("expectedSha256", verifyExpectedHash.trim());
     try {
       const res = await fetch(`/api/solana/verify-proof?${qs.toString()}`);
       const json = await res.json();
@@ -321,7 +321,9 @@ export default function RiskVaultPage() {
             type="text"
             value={verifyExpectedHash}
             onChange={(e) => setVerifyExpectedHash(e.target.value)}
-            placeholder="Expected report SHA-256 hex (optional)..."
+            placeholder="Expected report SHA-256 hex (required)..."
+            required
+            pattern="[a-fA-F0-9]{64}"
             className="bs-input font-mono-num"
           />
         </div>

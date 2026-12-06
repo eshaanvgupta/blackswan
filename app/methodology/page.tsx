@@ -4,7 +4,8 @@ import React, { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Download, RotateCcw, Upload } from "lucide-react";
 import { TerminalShell } from "@/components/layout/TerminalShell";
-import { vaultDb, type FullWorkspaceSnapshot } from "@/lib/storage/vault-db";
+import { vaultDb } from "@/lib/storage/vault-db";
+import { FullWorkspaceSnapshotSchema } from "@/lib/validation/schemas";
 import { useWorkspaceStore } from "@/lib/store/workspace-store";
 
 export default function SettingsAndMethodologyPage() {
@@ -13,6 +14,7 @@ export default function SettingsAndMethodologyPage() {
   const importWorkspaceSnapshot = useWorkspaceStore((s) => s.importWorkspaceSnapshot);
   const resetWorkspace = useWorkspaceStore((s) => s.resetWorkspace);
   const [status, setStatus] = useState<string | null>(null);
+  const [statusIsError, setStatusIsError] = useState(false);
 
   const healthQuery = useQuery({
     queryKey: ["system-health"],
@@ -40,13 +42,12 @@ export default function SettingsAndMethodologyPage() {
     if (!file) return;
     try {
       if (file.size > 5_000_000) throw new Error("Workspace exceeds the 5 MB import limit.");
-      const snap = JSON.parse(await file.text()) as FullWorkspaceSnapshot;
-      if (snap.version !== 1 || !Array.isArray(snap.portfolios)) {
-        throw new Error("Invalid workspace snapshot file.");
-      }
+      const snap = FullWorkspaceSnapshotSchema.parse(JSON.parse(await file.text()));
       await importWorkspaceSnapshot(snap);
+      setStatusIsError(false);
       setStatus(`Restored ${snap.portfolios.length} portfolio(s) into IndexedDB.`);
     } catch (err) {
+      setStatusIsError(true);
       setStatus(err instanceof Error ? err.message : "Import failed");
     }
   };
@@ -132,7 +133,9 @@ export default function SettingsAndMethodologyPage() {
             <button
               type="button"
               onClick={() =>
-                void resetWorkspace().then(() => setStatus("Workspace reset to clean defaults."))
+                void resetWorkspace()
+                  .then(() => { setStatusIsError(false); setStatus("Workspace reset to clean defaults."); })
+                  .catch((error) => { setStatusIsError(true); setStatus(error instanceof Error ? error.message : "Reset failed"); })
               }
               className="bs-btn-ghost text-xs text-[#FF5263] flex items-center gap-1.5"
             >
@@ -140,7 +143,7 @@ export default function SettingsAndMethodologyPage() {
               <span>Clear Saved Data</span>
             </button>
           </div>
-          {status && <div className="text-xs text-[#40CB95]">{status}</div>}
+          {status && <div role={statusIsError ? "alert" : "status"} className={`text-xs ${statusIsError ? "text-[#FF5263]" : "text-[#40CB95]"}`}>{status}</div>}
         </div>
 
         <div className="bs-panel p-4 space-y-3">

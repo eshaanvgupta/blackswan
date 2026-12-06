@@ -8,6 +8,7 @@ import {
   fetchSolanaTokenPricesByMint,
 } from "@/lib/coingecko/service";
 import { fetchOnChainMintSecurity, fetchWalletOnChainBalances } from "@/lib/solana/rpc";
+import { fetchReadonlyQuote } from "@/lib/solana/quote-service";
 
 const SHOULD_RUN = process.env.RUN_LIVE_API_TESTS === "1";
 
@@ -71,5 +72,17 @@ describe.skipIf(!SHOULD_RUN)("Live CoinGecko & Solana RPC Verification", () => {
     const pubkey = "vines1vzrYbzLMRdu58ou5XTby4qAqVRLmqo36NKPTg";
     const wallet = await fetchWalletOnChainBalances(pubkey, "mainnet-beta");
     expect(wallet.solBalance).toBeGreaterThanOrEqual(0);
+  });
+
+  it("gets a real read-only Raydium venue quote without signing or sending a swap", async () => {
+    const quote = await fetchReadonlyQuote({
+      inputMint: "So11111111111111111111111111111111111111112",
+      outputMint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      amount: "0.1", venue: "raydium",
+    });
+    expect(BigInt(quote.outputAtoms)).toBeGreaterThan(0n);
+    expect(quote.source).toBe("jupiter_metis_v1_quote");
+    expect(quote.route.length).toBeGreaterThan(0);
+    expect(quote.route.every((step) => step.dex.startsWith("Raydium"))).toBe(true);
   });
 });

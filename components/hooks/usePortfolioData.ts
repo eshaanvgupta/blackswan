@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { valuatePortfolio } from "@/lib/portfolio/valuation";
 import { computeQuantitativeMetrics } from "@/lib/quantitative/risk-engine";
 import { useWorkspaceStore } from "@/lib/store/workspace-store";
-import type { MarketAsset, PricePoint } from "@/lib/types";
+import type { DataAttribution, MarketAsset, PricePoint } from "@/lib/types";
 
 export function useActivePortfolio() {
   const portfolios = useWorkspaceStore((s) => s.portfolios);
@@ -29,6 +29,7 @@ export function usePortfolioData(
   const liquidityById = useWorkspaceStore((s) => s.liquidityById);
   const setAssetHistory = useWorkspaceStore((s) => s.setAssetHistory);
   const setLatestQuantMetrics = useWorkspaceStore((s) => s.setLatestQuantMetrics);
+  const forceHistoryRefresh = useRef(false);
 
   const assetIds = useMemo(
     () =>
@@ -80,12 +81,12 @@ export function usePortfolioData(
       for (const id of ids) {
         try {
           const res = await fetch(
-            `/api/cg/history?id=${encodeURIComponent(id)}&type=chart&days=${historyDays}`
+            `/api/cg/history?id=${encodeURIComponent(id)}&type=chart&days=${historyDays}${forceHistoryRefresh.current ? "&refresh=1" : ""}`
           );
           if (res.ok) {
-            const json = (await res.json()) as { points: PricePoint[] };
+            const json = (await res.json()) as { points: PricePoint[]; attribution: DataAttribution };
             out[id] = json.points;
-            setAssetHistory(id, historyDays, json.points);
+            setAssetHistory(id, historyDays, json.points, json.attribution);
           }
         } catch {
           // Leave missing asset series empty so alignment discloses it cleanly
@@ -160,7 +161,9 @@ export function usePortfolioData(
     priceError: marketsQuery.error instanceof Error ? marketsQuery.error.message : null,
     priceWarning: marketsQuery.data?.warning ?? null,
     refetchAll: async () => {
-      await Promise.all([marketsQuery.refetch(), historyQuery.refetch(), poolQuery.refetch()]);
+      forceHistoryRefresh.current = true;
+      try { await Promise.all([marketsQuery.refetch(), historyQuery.refetch(), poolQuery.refetch()]); }
+      finally { forceHistoryRefresh.current = false; }
     },
   };
 }

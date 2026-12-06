@@ -3,9 +3,11 @@
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Sparkles } from "lucide-react";
+import { EChartBox } from "@/components/charts/EChartBox";
 import { usePortfolioData } from "@/components/hooks/usePortfolioData";
 import { TerminalShell } from "@/components/layout/TerminalShell";
 import { generateCouncilFindings } from "@/lib/council/council-engine";
+import { buildPoolDependencyNetwork } from "@/lib/liquidity/contagion-network";
 import { useWorkspaceStore } from "@/lib/store/workspace-store";
 
 export default function IntelligenceCouncilPage() {
@@ -14,10 +16,30 @@ export default function IntelligenceCouncilPage() {
   const latestMonteCarlo = useWorkspaceStore((s) => s.monteCarloRuns.find((r) => r.portfolioId === portfolio.id)?.result ?? null);
   const latestOptimization = useWorkspaceStore((s) => s.optimizationRuns.find((r) => r.portfolioId === portfolio.id)?.result ?? null);
   const latestTokenSecurity = useWorkspaceStore((s) => s.latestTokenSecurity);
+  const poolsByAssetId = useWorkspaceStore((s) => s.poolsByAssetId);
 
   const [llmNarrative, setLlmNarrative] = useState<string | null>(null);
   const [llmStatus, setLlmStatus] = useState<string | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
+  const poolNetwork = useMemo(() => buildPoolDependencyNetwork(valuation, portfolio.positions, poolsByAssetId),
+    [valuation, portfolio.positions, poolsByAssetId]);
+  const networkOption = useMemo(() => ({
+    tooltip: { formatter: "{b}" },
+    series: [{ type: "graph" as const, layout: "force" as const, roam: true,
+      force: { repulsion: 170, edgeLength: 100 },
+      label: { show: true, color: "#F1F4F8", fontSize: 10 },
+      lineStyle: { color: "#8792A5", opacity: 0.55 },
+      data: [
+        ...poolNetwork.assetNodes.map((asset) => ({ id: `asset:${asset.id}`, name: asset.symbol,
+          detail: `$${asset.valueUsd.toLocaleString("en-US", { maximumFractionDigits: 0 })} marked`,
+          symbolSize: 38, itemStyle: { color: "#D4AE63" } })),
+        ...poolNetwork.poolNodes.map((pool) => ({ id: `pool:${pool.address}`, name: pool.dexId,
+          detail: `${pool.name}; observed TVL ${pool.reserveUsd === null ? "unknown" : `$${pool.reserveUsd.toLocaleString("en-US", { maximumFractionDigits: 0 })}`}`,
+          symbolSize: 26, itemStyle: { color: "#38C7D9" } })),
+      ],
+      links: poolNetwork.edges.map((edge) => ({ source: `asset:${edge.assetId}`, target: `pool:${edge.poolAddress}` })),
+    }],
+  }), [poolNetwork]);
 
   const findings = useMemo(
     () =>
@@ -28,6 +50,7 @@ export default function IntelligenceCouncilPage() {
         monteCarlo: latestMonteCarlo,
         optimization: latestOptimization,
         tokenSecurity: latestTokenSecurity && portfolio.positions.some((p) => p.solanaMint === latestTokenSecurity.mint) ? latestTokenSecurity : null,
+        poolNetwork,
       }),
     [
       valuation,
@@ -37,6 +60,7 @@ export default function IntelligenceCouncilPage() {
       latestOptimization,
       latestTokenSecurity,
       portfolio.positions,
+      poolNetwork,
     ]
   );
 
@@ -114,6 +138,21 @@ export default function IntelligenceCouncilPage() {
           <p className="text-[#F1F4F8] leading-relaxed whitespace-pre-wrap">{llmNarrative}</p>
         </div>
       )}
+
+      <section className="bs-panel p-4 space-y-2 text-xs">
+        <h2 className="font-display text-sm font-semibold">Observed Portfolio Pool Dependency Network</h2>
+        <p>{poolNetwork.assetNodes.length} held Solana mint(s), {poolNetwork.poolNodes.length} indexed pool(s), {poolNetwork.sharedPools.length} shared pool(s).
+          Pool-covered marked exposure ${poolNetwork.coveredSolanaValueUsd.toLocaleString("en-US", { maximumFractionDigits: 0 })};
+          uncovered Solana exposure ${poolNetwork.uncoveredSolanaValueUsd.toLocaleString("en-US", { maximumFractionDigits: 0 })}.</p>
+        {poolNetwork.edges.length > 0 && <EChartBox option={networkOption} height={280} ariaLabel="Portfolio Solana asset and pool dependency network" />}
+        {poolNetwork.sharedPools.map((pool) => <p key={pool.address} className="text-[#D4AE63]">
+          Shared pool {pool.address.slice(0, 8)}: {pool.heldSymbols.join(" / ")} depend on one ${pool.reserveUsd === null ? "unmeasured" : `$${pool.reserveUsd.toLocaleString("en-US", { maximumFractionDigits: 0 })}`} TVL pool; combined marked exposure ${pool.dependentExposureUsd.toLocaleString("en-US", { maximumFractionDigits: 0 })}.
+        </p>)}
+        {poolNetwork.poolNodes.length > 0 && <p className="text-[#8792A5]">
+          Pool evidence: {poolNetwork.poolNodes.map((pool) => `${pool.dexId} ${pool.address.slice(0, 8)} (${pool.source}, fetched ${new Date(pool.retrievedAt).toLocaleString()})`).join("; ")}.
+        </p>}
+        <p className="text-[#8792A5]">{poolNetwork.disclosure}</p>
+      </section>
 
       <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">
         {findings.map((f) => (

@@ -115,6 +115,24 @@ export interface DexPoolInfo {
   attribution: DataAttribution;
 }
 
+export type QuoteVenue = "auto" | "raydium" | "orca" | "meteora";
+
+export interface ReadonlyQuote {
+  inputMint: string;
+  outputMint: string;
+  inputQuantity: string;
+  outputQuantity: string;
+  inputAtoms: string;
+  outputAtoms: string;
+  priceImpactPct: number | null;
+  venue: QuoteVenue;
+  route: { dex: string; ammKey: string | null; percent: number | null }[];
+  source: "jupiter_swap_v2_order" | "jupiter_metis_v1_quote";
+  retrievedAt: number;
+  freshness: "live" | "cached";
+  disclosure: string;
+}
+
 export interface SolanaTokenHolding {
   mint: string;
   tokenProgram: "spl-token" | "token-2022" | "native";

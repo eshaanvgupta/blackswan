@@ -22,6 +22,8 @@ BLACKSWAN replaces superficial price tracking with independently verifiable quan
 
 ## Application Screenshots
 
+[Recorded Chromium product walkthrough (22 seconds, 1280 × 720)](public/demo.webm) shows the running terminal, portfolio, crisis simulator, risk history, live read-only Raydium quote, council, and report generation. Recorded locally on 2026-12-06; no public demo URL is available before deployment.
+
 | Landing & Live BTC/SOL Risk Pulse | Market Terminal (OHLC Candlesticks & Rankings) |
 |---|---|
 | ![BLACKSWAN Landing Page](public/screenshots/landing.png) | ![BLACKSWAN Market Terminal](public/screenshots/terminal.png) |
@@ -42,11 +44,11 @@ BLACKSWAN replaces superficial price tracking with independently verifiable quan
 6. **Monte Carlo Future Explorer (`/monte-carlo`)** — Off-main-thread Web Worker + Rust WASM kernel (`Xoshiro256++`) executing 100 to 50,000 paths across 7–365 days using Multivariate Student-t, Correlated Gaussian, Block Bootstrap, and Historical Bootstrap with deterministic seeds, cancellation, fan charts (`P1`–`P99`), and terminal wealth distributions.
 7. **Black Swan Crisis Simulator (`/simulator`)** — Ten configurable scenarios (`Bitcoin Collapse`, `Solana Winter`, `Stablecoin Depeg`, `Liquidity Apocalypse`, `Correlation Collapse`, `Long Tail Extinction`, `Treasury Run`, `Leverage Liquidation Cascade`, `Tokenized Asset Dislocation`, and `BLACKSWAN PROTOCOL`) with per-asset overrides, leverage/margin breach calculation, liquidity-adjusted recoverable value, and contagion cascade stages.
 8. **Historical Crisis Replay (`/replay`)** — Retrospective replay over March 2020, May 2021, May 2022 Terra, June 2022 Liquidity, November 2022 FTX, August 2024 Carry Unwind, and custom ranges with pre-launch asset detection and survivorship bias disclosure.
-9. **Strategy Backtester (`/backtester`)** — Strict no-lookahead bar-close signal evaluation across 8 strategies (`buy_and_hold`, `equal_weight_rebalance`, `ma_crossover`, `momentum`, `mean_reversion`, `volatility_targeting`, `risk_budget`, `drawdown_defensive`) with fee/slippage bps, execution delays, cash accounting, trade ledger, and walk-forward folds.
-10. **Liquidity Observatory & LP Intelligence (`/liquidity`)** — Solana Raydium, Orca, and Meteora pool discovery, constant-product (`x * y = k`) impact & fee modeling, explicit CLMM/DLMM bounded-depth disclosures, signature **Liquidity Cliff** visualization, recent DEX trades, and full-range LP Impermanent Loss vs. HODL simulation.
+9. **Strategy Backtester (`/backtester`)** — Strict no-lookahead bar-close signal evaluation across 8 strategies (`buy_and_hold`, `equal_weight_rebalance`, `ma_crossover`, `momentum`, `mean_reversion`, `volatility_targeting`, `risk_budget`, `drawdown_defensive`) with fee/slippage bps, execution delays, cash accounting, trade ledger, and separate in-sample/out-of-sample walk-forward folds. Observed 24-hour pool volume and shared-pool participation cap historical trades, with snapshot-data limitations disclosed.
+10. **Liquidity Observatory & LP Intelligence (`/liquidity`)** — Solana Raydium, Orca, and Meteora pool discovery, constant-product (`x * y = k`) impact & fee modeling, explicit CLMM/DLMM bounded-depth disclosures, signature **Liquidity Cliff** visualization, recent DEX trades, full-range LP Impermanent Loss vs. HODL simulation, and read-only Jupiter direct venue quotes with route attribution.
 11. **Token Security Scanner (`/security`)** — Read-only SPL & Token-2022 mint inspection via Solana RPC (`mintAuthority`, `freezeAuthority`, Token-2022 extensions, `getTokenLargestAccounts`) merged with CoinGecko pool/security endpoints, indicator weights, coverage percentage, and fraud-non-guarantee disclosure.
 12. **Treasury Management (`/treasury`)** — Multi-asset DAO liability modeling, monthly burn rate, stablecoin buffer monitoring, and solvency runway in months under Base, Stablecoin-Only, Bear, and BLACKSWAN PROTOCOL shocks.
-13. **Intelligence Council (`/council`)** — Six deterministic risk specialists (`SENTINEL`, `ABYSS`, `ORACLE`, `ATLAS`, `WARDEN`, `BLACKSWAN`) synthesizing shared calculations into evidence-backed diagnostics (plus optional server-side model summary if authorized credentials exist).
+13. **Intelligence Council (`/council`)** — Six deterministic risk specialists (`SENTINEL`, `ABYSS`, `ORACLE`, `ATLAS`, `WARDEN`, `BLACKSWAN`) synthesizing shared calculations and an observed Solana asset/pool dependency graph into evidence-backed diagnostics (plus optional server-side model summary if authorized credentials exist).
 14. **Risk Vault & Risk Proof (`/vault`)** — Canonical JSON serialization, SHA-256 fingerprinting, formula-safe CSV, JSON, and multi-page institutional PDF exports, plus optional **Solana Devnet SPL Memo** attestation and independent on-chain transaction verification.
 15. **Settings & Methodology (`/methodology`)** — Configurable risk-free rate, annualization convention (`365` / `252`), Solana RPC cluster, live CoinGecko API health telemetry, workspace export/import/reset, and full mathematical documentation.
 
@@ -66,6 +68,7 @@ BLACKSWAN replaces superficial price tracking with independently verifiable quan
 - **Wallet Standard Discovery**: Discovers compatible Wallet Standard extensions via `@wallet-standard/app` (`StandardConnect`, `StandardEvents`, `SolanaSignAndSendTransaction`), handling account changes and explicit signing without requesting private keys or triggering automatic transactions on connect.
 - **Exact Mint & Decimal Pipeline**: Queries native SOL (`getBalance`) plus both SPL Token (`TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA`) and Token-2022 (`TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb`) via `getTokenAccountsByOwner`, aggregates duplicate token accounts by mint using `BigInt`, maps mints to CoinGecko assets strictly by verified base58 mint address, and separates unpriced holdings from total portfolio value.
 - **Solana Devnet Risk Proof**: Uses `@solana/kit` + `@solana-program/memo` to write ONLY `{ p: "BLACKSWAN_RISK_PROOF", v: 1, sha256, mv, ts }` on Solana Devnet (never exposing holdings on-chain). `/api/solana/verify-proof` requires the expected SHA-256 and checks a successful transaction containing the exact Memo program and schema. A live signed attestation has not yet been completed.
+- **Read-only DEX Quotes**: Jupiter Swap V2 supplies a best-route quote; the deprecated Metis V1 quote endpoint supplies direct Raydium, Orca, or Meteora venue-filtered routes. Responses retain actual route labels, pool keys, source, retrieval time and cache freshness. A venue filter does not guarantee the specific CoinGecko pool selected in the UI. No swap is signed or submitted.
 
 ---
 
@@ -131,6 +134,7 @@ cp .env.example .env.local
 | `pnpm test` | Run unit, mathematical verification, property-based & mocked integration tests |
 | `pnpm test:live` | Run live CoinGecko & Solana Mainnet RPC verification tests |
 | `pnpm test:e2e` | Run Playwright Chromium end-to-end suite against production build |
+| `pnpm demo:record` | Record a real browser walkthrough from a running app at `BLACKSWAN_DEMO_URL` (default `http://127.0.0.1:3000`) |
 | `pnpm security:check` | Scan `.next/static` production chunks for secret leaks |
 | `pnpm wasm:build` | Recompile `wasm/src/lib.rs` to `public/wasm/blackswan_quant.wasm` |
 
@@ -160,16 +164,16 @@ Measured locally on Node v24.16.0 / Windows (`tests/unit/benchmarks.test.ts`) ac
 
 | Workload | Measured Runtime | Engine |
 |---|---|---|
-| Portfolio Valuation (5 positions + cash) | `0.26 ms` | TypeScript |
-| Quantitative Risk Lab (alignment, covariance, VaR/ES matrix) | `7.76 ms` | TypeScript |
-| Backtest (365 days, Volatility Targeting + Walk-Forward) | `11.06 ms` | TypeScript |
-| Minimum Empirical CVaR Optimization (180 rows LP + 16-pt Frontier) | `110.8 ms` | HiGHS WASM |
-| Monte Carlo — 1,000 Paths (Student-t, 90d) | `39.87 ms` | Rust WASM |
-| Monte Carlo — 10,000 Paths (Student-t, 90d) | `281.81 ms` | Rust WASM |
-| Monte Carlo — 50,000 Paths (Student-t, 90d) | `1,498.84 ms` | Rust WASM |
+| Portfolio Valuation (5 positions + cash) | `0.288 ms` | TypeScript |
+| Quantitative Risk Lab (alignment, covariance, VaR/ES matrix) | `8.14 ms` | TypeScript |
+| Backtest (365 days, Volatility Targeting + Walk-Forward) | `8.20 ms` | TypeScript |
+| Minimum Empirical CVaR Optimization (180 rows LP + 16-pt Frontier) | `131.08 ms` | HiGHS WASM |
+| Monte Carlo — 1,000 Paths (Student-t, 90d) | `61.35 ms` | Rust WASM |
+| Monte Carlo — 10,000 Paths (Student-t, 90d) | `332.96 ms` | Rust WASM |
+| Monte Carlo — 50,000 Paths (Student-t, 90d) | `1,434.02 ms` | Rust WASM |
 
-- Production build: passed on 2026-12-06. Browser suite: 4/4 passed across all 15 routes, with portfolio persistence, simulation, report export, optimization error handling, liquidity, backtesting, token security and mobile checks.
-- Automated calculations and integration suite: 49/49 passed, including independent feasibility checks for all eight optimization methods. Authenticated live CoinGecko Analyst and Solana RPC tests: 4/4 passed, including mint pricing, pool candles, token information and holder entitlements.
+- Production build, type checking and lint: passed on 2026-12-06. Browser suite: 7/7 passed across all 15 routes, with portfolio persistence and validated import/export, simulation, report export, optimization error handling, liquidity quotes, backtesting, token security, risk-history refresh, dated treasury persistence and mobile checks.
+- Automated calculations and integration suite: 63/63 passed, including independent feasibility checks for all eight optimization methods, all four Monte Carlo methodologies, all ten crisis scenarios, eight backtesting strategies, import validation, shared-pool capacity and observed pool-network coverage. Authenticated live CoinGecko Analyst, Solana RPC and read-only Jupiter tests: 5/5 passed, including mint pricing, pool candles, token information, holder entitlements and a Raydium direct route quote.
 - Secret scan (`pnpm security:check`): `51` static bundle files scanned, `0` violations.
 - Dependency audit (`pnpm audit --prod`): `0` known vulnerabilities.
 
@@ -177,11 +181,11 @@ Measured locally on Node v24.16.0 / Windows (`tests/unit/benchmarks.test.ts`) ac
 
 ## Security Boundaries & Known Limitations
 
-- **Deployment URL**: Not available. A public hosting account and deployment authorization are required. **Demonstration URL**: Not available; no recorded demo has been produced.
-- **Verification scope**: The current browser suite exercises the listed workflows, but it does not test every control, import path, solver method, Monte Carlo method, crisis preset, or backtest strategy end to end. The live API tests validate representative CoinGecko Analyst and Solana endpoints, not every supported mint or pool. No real devnet wallet signature or transaction has been submitted.
-- **Execution models**: Pool-level liquidity estimates and constant-product impact are approximations for concentrated or bin-based pools; exact CLMM/DLMM quotes and shared-pool simultaneous liquidation are not implemented. There is no protocol-specific tick or bin state replay, cross-pool contagion network, or production DEX quote guarantee. Mark-to-market value can exceed immediately recoverable proceeds.
+- **Deployment URL**: Not available. A public hosting account and deployment authorization are required. **Demonstration**: The local recording is [public/demo.webm](public/demo.webm); no hosted demonstration URL is available before deployment.
+- **Verification scope**: The browser suite exercises representative workflows but does not test every control, solver method, Monte Carlo method, crisis preset, or backtest strategy end to end. The live API tests validate representative CoinGecko Analyst, Solana RPC and Jupiter endpoints, not every supported mint or pool. No real devnet wallet signature or transaction has been submitted.
+- **Execution models**: Pool-level liquidity estimates and constant-product impact are approximations for concentrated or bin-based pools; exact tick/bin state replay and simultaneous cross-pool liquidation are not implemented. The council's pool graph records observed structural dependencies, not causal price contagion or additive losses. Read-only quotes are observed Jupiter routes and may not use the selected CoinGecko pool. Jupiter's venue-filtered Metis V1 endpoint is deprecated and can change availability. Mark-to-market value can exceed immediately recoverable proceeds.
 - **Financial model limits**: Risk statistics describe only the historical assets and dates with coverage. Assets without usable history are excluded from analytical estimates and shown as uncovered exposure. Backtests and stress tests are research scenarios, not observed execution or an assurance of future solvency.
-- **Public API limits**: In-process request limits protect a single server instance. A multi-instance public deployment needs an external shared rate limiter or gateway policy before exposing model-backed routes at scale.
+- **Public API limits**: In-process request limits protect a single server instance. A multi-instance public deployment needs an external shared rate limiter or gateway policy before exposing model-backed routes at scale. The keyless Jupiter quote path has a two-second per-instance budget.
 - **Zero Credential Leakage**: `COINGECKO_API_KEY` and optional `COUNCIL_LLM_API_KEY` remain server-only.
 - **SSRF & Input Validation**: All route parameters are validated with Zod; Solana addresses are verified as valid base58 public keys; upstream CoinGecko & Solana RPC hostnames are strictly allowlisted (`pro-api.coingecko.com`, `api.coingecko.com`, `api.geckoterminal.com`, and configured `ALLOWED_SOLANA_RPC_HOSTS`).
 - **CSV Formula Injection Mitigation**: Leading `=`, `+`, `-`, `@`, `\t`, and `\r` characters are prefixed with `'` during CSV export and stripped on CSV import.

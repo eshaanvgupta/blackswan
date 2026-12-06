@@ -13,6 +13,7 @@
     "test": "vitest run",
     "test:live": "node scripts/run-live-tests.mjs",
     "test:e2e": "playwright test",
+    "demo:record": "node scripts/record-demo.mjs",
     "wasm:build": "node scripts/build-wasm.mjs",
     "security:check": "node scripts/check-bundle-secrets.mjs"
   },

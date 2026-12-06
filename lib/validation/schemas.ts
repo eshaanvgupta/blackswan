@@ -134,38 +134,39 @@ export const WalletAnalysisResultSchema: z.ZodType<Types.WalletAnalysisResult> =
 }).strict();
 
 export const PortfolioPositionSchema: z.ZodType<Types.PortfolioPosition> = z.object({
-  id: z.string().max(10000),
-  assetId: z.string().max(10000),
-  symbol: z.string().max(10000),
-  name: z.string().max(10000),
-  solanaMint: z.string().max(10000).optional(),
+  id: z.string().min(1).max(160),
+  assetId: z.string().min(1).max(100),
+  symbol: z.string().min(1).max(24),
+  name: z.string().min(1).max(160),
+  solanaMint: z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/).optional(),
   inputMode: z.union([z.literal("quantity"), z.literal("weight")]),
   quantity: z.number().finite().min(0).max(1e12),
   targetWeight: z.number().min(0).max(1),
-  currentPrice: z.union([z.number().finite().min(-1e15).max(1e15), z.null()]),
+  currentPrice: z.union([z.number().finite().min(0).max(1e12), z.null()]),
   isPriced: z.boolean(),
   assetClass: z.lazy(() => AssetClassSchema),
-  dexLiquidityUsd: z.union([z.number().finite().min(-1e15).max(1e15), z.null()]).optional(),
-  acquisitionPrice: z.union([z.number().finite().min(-1e15).max(1e15), z.null()]).optional(),
+  dexLiquidityUsd: z.union([z.number().finite().min(0).max(1e15), z.null()]).optional(),
+  acquisitionPrice: z.union([z.number().finite().min(0).max(1e12), z.null()]).optional(),
 }).strict();
 
 export const RebalancingModeSchema: z.ZodType<Types.RebalancingMode> = z.union([z.literal("fixed_holdings"), z.literal("constant_weight"), z.literal("periodic_monthly")]);
 
 export const PortfolioSchema: z.ZodType<Types.Portfolio> = z.object({
-  id: z.string().max(10000),
-  name: z.string().max(10000),
-  description: z.string().max(10000).optional(),
+  id: z.string().min(1).max(160),
+  name: z.string().min(1).max(160),
+  description: z.string().max(2000).optional(),
   kind: z.union([z.literal("wallet"), z.literal("manual"), z.literal("hypothetical"), z.literal("treasury"), z.literal("optimized_snapshot")]),
-  walletAddress: z.string().max(10000).optional(),
+  walletAddress: z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/).optional(),
   capitalUsd: z.number().finite().min(0).max(1e12),
   cashUsd: z.number().finite().min(0).max(1e12),
   rebalancingMode: z.lazy(() => RebalancingModeSchema),
   lastRebalancedAt: z.number().finite().min(-1e15).max(1e15).optional(),
   positions: z.array(z.lazy(() => PortfolioPositionSchema)).max(100),
-  unpricedHoldings: z.array(z.lazy(() => SolanaTokenHoldingSchema)).max(100000).optional(),
+  unpricedHoldings: z.array(z.lazy(() => SolanaTokenHoldingSchema)).max(1000).optional(),
   createdAt: z.number().finite().min(-1e15).max(1e15),
   updatedAt: z.number().finite().min(-1e15).max(1e15),
-}).strict();
+}).strict().refine((portfolio) => portfolio.cashUsd <= portfolio.capitalUsd + 1e-8,
+  { message: "Cash cannot exceed unlevered portfolio capital.", path: ["cashUsd"] });
 
 export const PortfolioValuationRowSchema: z.ZodType<Types.PortfolioValuationRow> = z.object({
   attribution: z.lazy(() => DataAttributionSchema).optional(),
