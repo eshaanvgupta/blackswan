@@ -5,7 +5,8 @@ import { rebalancePortfolio } from "@/lib/portfolio/rebalancing";
 import { computeQuantitativeMetrics, alignAssetPriceSeries } from "@/lib/quantitative/risk-engine";
 import { matchesRiskProofMemo } from "@/lib/solana/proof-schema";
 import { runMonteCarloSimulation } from "@/lib/monte-carlo/engine";
-import type { Portfolio, MonteCarloConfig } from "@/lib/types";
+import { computeEffectiveBounds, runPortfolioOptimization, verifyOptimizationSolution } from "@/lib/optimization/optimizer";
+import type { Portfolio, MonteCarloConfig, OptimizationObjective } from "@/lib/types";
 
 function portfolio(cash = 0): Portfolio {
   return {
@@ -98,6 +99,50 @@ describe("Cash in stochastic simulation", () => {
       expect(a.p1).toBeCloseTo(100, 9);
       expect(a.p99).toBeCloseTo(100, 9);
       expect(a.fanChart).toEqual(b.fanChart);
+    });
+  }
+});
+
+describe("Every optimization method respects its solved constraints", () => {
+  const objectives: OptimizationObjective[] = [
+    "min_variance", "target_return_min_variance", "mean_variance", "max_sharpe",
+    "min_cvar", "risk_parity", "equal_weight", "liquidity_constrained",
+  ];
+  for (const objective of objectives) {
+    it(objective, async () => {
+      const input = {
+        assetIds: ["a", "b", "cashlike"], symbols: ["A", "B", "C"],
+        assetClasses: ["major", "long_tail", "stablecoin"] as Portfolio["positions"][number]["assetClass"][],
+        currentWeights: [0.4, 0.3, 0.3], portfolioValueUsd: 100_000,
+        meanReturnsDaily: [0.0005, 0.001, 0.0001],
+        covMatrixDaily: [[0.0004, 0.00005, 0], [0.00005, 0.0009, 0], [0, 0, 0.00001]],
+        returnsHistoryDaily: Array.from({ length: 40 }, (_, i) => [
+          Math.sin(i * 1.7) * 0.02 + 0.0005,
+          Math.cos(i * 1.3) * 0.03 + 0.001,
+          Math.sin(i * 0.2) * 0.002 + 0.0001,
+        ]),
+        dexLiquidityUsd: [1_000_000, 1_000_000, 1_000_000],
+        riskFreeRateAnnual: 0.03, objective,
+        constraints: {
+          fullyInvested: true, longOnly: true, minWeight: 0, maxWeight: 0.8,
+          maxConcentration: 0.8, minStablecoinExposure: 0.1, maxLongTailExposure: 0.35,
+          maxTurnover: null, useLiquidityCaps: objective === "liquidity_constrained",
+          maxPoolShare: 0.15, excludedAssetIds: [],
+          assetBounds: { a: { min: 0.1, max: 0.7 } },
+          targetReturnAnnual: objective === "target_return_min_variance" ? 0.10 : null,
+          riskAversion: 3, cvarConfidence: 0.95, transactionCostBps: 10,
+        },
+      };
+      const result = await runPortfolioOptimization(input);
+      expect(result.feasible, result.diagnostics.join("; ")).toBe(true);
+      expect(result.solvedObjective).toBeDefined();
+      const bounds = computeEffectiveBounds(input);
+      const check = verifyOptimizationSolution(result.optimalWeights, input, bounds.lb, bounds.ub);
+      expect(check.feasible, check.diagnostics.join("; ")).toBe(true);
+      expect(check.sumWeights).toBeCloseTo(1, 4);
+      for (const point of result.efficientFrontier) {
+        expect(point.weights.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 4);
+      }
     });
   }
 });

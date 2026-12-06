@@ -431,7 +431,7 @@ async function solveWithHighsQp(
     const invLambda = 1 / Math.max(0.05, c.riskAversion);
     linearPart = buildLinearExpr(muAnnual.map((m, i) => ({ coeff: -invLambda * m, name: `w${i}` })));
   }
-  const fullObj = [linearPart, quad].filter(Boolean).join(" ").trim();
+  const fullObj = linearPart && quad ? `${linearPart} + ${quad}` : linearPart || quad;
   lines.push(` obj: ${fullObj || "0 w0"}`);
   lines.push("Subject To");
   appendPortfolioLinearConstraints(lines, modInput, lb, ub);
@@ -604,6 +604,7 @@ export async function runPortfolioOptimization(
   let weights: number[] | null = null;
   let objectiveValue = 0;
 
+  try {
   if (input.objective === "equal_weight") {
     solverEngine = "analytical";
     const activeCount = eligibleMask.filter(Boolean).length;
@@ -656,6 +657,11 @@ export async function runPortfolioOptimization(
     rawStatus = res.status;
     weights = res.weights;
     objectiveValue = res.objectiveValue;
+  }
+  } catch (error) {
+    rawStatus = "Error";
+    weights = null;
+    diagnostics.push(error instanceof Error ? `Solver error: ${error.message}` : "Solver error: unknown failure");
   }
 
   if (!weights) {

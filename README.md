@@ -169,7 +169,7 @@ Measured locally on Node v24.16.0 / Windows (`tests/unit/benchmarks.test.ts`) ac
 | Monte Carlo — 50,000 Paths (Student-t, 90d) | `1,498.84 ms` | Rust WASM |
 
 - Production build: passed on 2026-12-06. Browser suite: 4/4 passed across all 15 routes, with portfolio persistence, simulation, report export, optimization error handling, liquidity, backtesting, token security and mobile checks.
-- Automated calculations and integration suite: 41/41 passed. Authenticated live CoinGecko Analyst and Solana RPC tests: 4/4 passed, including mint pricing, pool candles, token information and holder entitlements.
+- Automated calculations and integration suite: 49/49 passed, including independent feasibility checks for all eight optimization methods. Authenticated live CoinGecko Analyst and Solana RPC tests: 4/4 passed, including mint pricing, pool candles, token information and holder entitlements.
 - Secret scan (`pnpm security:check`): `51` static bundle files scanned, `0` violations.
 - Dependency audit (`pnpm audit --prod`): `0` known vulnerabilities.
 
